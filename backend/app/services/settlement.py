@@ -28,6 +28,21 @@ from app.services.websocket import ws_manager
 logger = logging.getLogger("verzel.auction.clearing")
 
 
+class MissingWalletError(Exception):
+    """Erro de domínio disparado quando uma carteira envolvida num movimento
+    de dinheiro não existe. A operação deve falhar com rollback e nunca
+    prosseguir silenciosamente sem o débito/crédito (E-3)."""
+
+    def __init__(self, lot_id: UUID, missing_user_ids: list[UUID]) -> None:
+        self.lot_id = lot_id
+        self.missing_user_ids = missing_user_ids
+        super().__init__(
+            "Carteira ausente para o(s) usuário(s) "
+            + ", ".join(str(u) for u in missing_user_ids)
+            + f" na liquidação do lote {lot_id}"
+        )
+
+
 async def settle_lot(db: AsyncSession, lot: Lot) -> Lot:
     res = await db.execute(
         select(Lot)
@@ -95,43 +110,53 @@ async def settle_lot(db: AsyncSession, lot: Lot) -> Lot:
     }
 
     final_amount = locked_lot.current_bid_cents
-    winner_wallet = wallets_by_user.get(locked_lot.leader_user_id)
+    missing_user_ids = [
+        user_id for user_id in user_ids if user_id not in wallets_by_user
+    ]
+    if missing_user_ids:
+        # E-3: nunca liquidar "pela metade". Sem a carteira do vencedor ou
+        # do leiloeiro, a operação falha: sem débito, sem crédito e sem
+        # certificado. Esta checagem roda antes de qualquer escrita, então
+        # não há estado parcial para desfazer aqui — o rollback da transação
+        # é feito pelo chamador (settle_expired_lots) ou no fim da requisição
+        # (sync_lot_temporal_state). Um rollback interno expiraria o lote e
+        # quebraria a serialização dele no caminho de GET.
+        raise MissingWalletError(locked_lot.id, missing_user_ids)
 
-    if winner_wallet:
-        winner_wallet.committed_balance_cents = max(
-            0, winner_wallet.committed_balance_cents - final_amount
-        )
-        winner_wallet.total_balance_cents = max(
-            0, winner_wallet.total_balance_cents - final_amount
-        )
-        debit_tx = WalletTransaction(
-            wallet_id=winner_wallet.id,
-            user_id=locked_lot.leader_user_id,
-            lot_id=locked_lot.id,
-            type="SETTLEMENT_DEBIT",
-            amount_cents=final_amount,
-            balance_after_cents=winner_wallet.total_balance_cents,
-            committed_after_cents=winner_wallet.committed_balance_cents,
-            description=f"Liquidação de arremate do Lote #{locked_lot.lot_number}",
-            created_at=utc_now(),
-        )
-        db.add(debit_tx)
+    winner_wallet = wallets_by_user[locked_lot.leader_user_id]
+    winner_wallet.committed_balance_cents = max(
+        0, winner_wallet.committed_balance_cents - final_amount
+    )
+    winner_wallet.total_balance_cents = max(
+        0, winner_wallet.total_balance_cents - final_amount
+    )
+    debit_tx = WalletTransaction(
+        wallet_id=winner_wallet.id,
+        user_id=locked_lot.leader_user_id,
+        lot_id=locked_lot.id,
+        type="SETTLEMENT_DEBIT",
+        amount_cents=final_amount,
+        balance_after_cents=winner_wallet.total_balance_cents,
+        committed_after_cents=winner_wallet.committed_balance_cents,
+        description=f"Liquidação de arremate do Lote #{locked_lot.lot_number}",
+        created_at=utc_now(),
+    )
+    db.add(debit_tx)
 
-    auctioneer_wallet = wallets_by_user.get(locked_lot.auctioneer_id)
-    if auctioneer_wallet:
-        auctioneer_wallet.total_balance_cents += final_amount
-        credit_tx = WalletTransaction(
-            wallet_id=auctioneer_wallet.id,
-            user_id=locked_lot.auctioneer_id,
-            lot_id=locked_lot.id,
-            type="SETTLEMENT_CREDIT",
-            amount_cents=final_amount,
-            balance_after_cents=auctioneer_wallet.total_balance_cents,
-            committed_after_cents=auctioneer_wallet.committed_balance_cents,
-            description=f"Crédito recebido pela venda do Lote #{locked_lot.lot_number}",
-            created_at=utc_now(),
-        )
-        db.add(credit_tx)
+    auctioneer_wallet = wallets_by_user[locked_lot.auctioneer_id]
+    auctioneer_wallet.total_balance_cents += final_amount
+    credit_tx = WalletTransaction(
+        wallet_id=auctioneer_wallet.id,
+        user_id=locked_lot.auctioneer_id,
+        lot_id=locked_lot.id,
+        type="SETTLEMENT_CREDIT",
+        amount_cents=final_amount,
+        balance_after_cents=auctioneer_wallet.total_balance_cents,
+        committed_after_cents=auctioneer_wallet.committed_balance_cents,
+        description=f"Crédito recebido pela venda do Lote #{locked_lot.lot_number}",
+        created_at=utc_now(),
+    )
+    db.add(credit_tx)
 
     settled_at = utc_now()
     settled_at_iso = format_utc_iso(settled_at)
@@ -377,5 +402,14 @@ async def settle_expired_lots(db: AsyncSession) -> int:
                 "Liquidação em background bloqueada para o Lote %s por falha de integridade: %s",
                 lot_id,
                 "; ".join(exc.anomalies),
+            )
+        except MissingWalletError as exc:
+            # E-3: carteira ausente não pode abortar a varredura dos demais
+            # lotes; o lote fica para o próximo ciclo, sem nada alterado.
+            await db.rollback()
+            logger.critical(
+                "Liquidação em background bloqueada para o Lote %s por carteira ausente: %s",
+                lot_id,
+                exc,
             )
     return processed_count
