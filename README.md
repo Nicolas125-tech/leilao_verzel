@@ -47,7 +47,7 @@ O workflow `CI Pipeline` dispara em `push` e `pull_request` para as branches con
 - **Backend Tests:** Sobe um serviço real `postgres:16-alpine` com healthcheck (`pg_isready`), injeta `TEST_DATABASE_URL`, `DATABASE_URL`, `JWT_SECRET_KEY` e `HMAC_SECRET_KEY`, aplica `alembic upgrade head` em `backend/` e executa `python -m pytest backend/tests -v` diretamente contra o PostgreSQL 16.
 - **Frontend Tests & Build:** Instala dependências via `npm --prefix frontend ci`, roda `npm --prefix frontend test` (Vitest) e executa `npm --prefix frontend run build` (`tsc -b && vite build`).
 
-Na implantação em container (`backend/Dockerfile`), o comando de inicialização executa `alembic upgrade head && python -m app.seed && uvicorn app.main:app --host 0.0.0.0 --port 8000`. Em `ENVIRONMENT=production`, `Settings.validate_production_secrets()` falha na inicialização se `JWT_SECRET_KEY` ou `HMAC_SECRET_KEY` estiverem com os valores padrão de desenvolvimento (ou se `HMAC_SECRET_KEY` tiver menos de 32 caracteres).
+Na implantação em container (`backend/Dockerfile`), o comando de inicialização executa `alembic upgrade head` e sobe a API; o seed de demonstração só roda quando `SEED_DEMO=true` (e nunca com `ENVIRONMENT=production`) — sem a flag, o boot não cria nenhuma conta de demonstração. Em `ENVIRONMENT=production`, `Settings.validate_production_secrets()` falha na inicialização se `JWT_SECRET_KEY` ou `HMAC_SECRET_KEY` estiverem com os valores padrão de desenvolvimento (ou se `HMAC_SECRET_KEY` tiver menos de 32 caracteres).
 
 ### Identidade visual (`VerzelEmblem.tsx`)
 
@@ -209,7 +209,7 @@ docker compose up --build
 
 O Compose inicia:
 1. `db`: PostgreSQL 16 (`leilao_verzel`) com healthcheck `pg_isready`.
-2. `backend`: executa `alembic upgrade head`, roda `python -m app.seed` e sobe a API na porta `8000`.
+2. `backend`: executa `alembic upgrade head` e sobe a API na porta `8000`. O seed de demonstração **não** roda no boot por padrão: ele só é executado com `SEED_DEMO=true` (ver §7).
 3. `frontend`: sobe o Vite na porta `5173`.
 
 - Frontend local: `http://localhost:5173`
@@ -226,7 +226,10 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate | Linux/Mac: source .venv/bin/activate
 pip install -e ".[dev]"
 alembic upgrade head
-python -m app.seed
+# Seed de demonstração (opcional, só local): sem SEED_DEMO=true, o comando
+# abaixo não cria nenhuma conta demo. Com a flag, a senha das contas demo vem
+# de SEED_DEMO_PASSWORD — defina uma senha forte só para uso local.
+SEED_DEMO=true SEED_DEMO_PASSWORD=<senha-forte-só-para-demonstração-local> python -m app.seed
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -240,13 +243,15 @@ npm run dev
 
 ## 7. Dados iniciais (Seed) e contas de demonstração
 
-O script idempotente [backend/app/seed.py](backend/app/seed.py) cria 3 contas e **5 lotes** (`#101` agendado, `#102` ao vivo sem lances, `#103` ao vivo com 3 lances encadeados, `#104` encerrado e liquidado com comprovante `ARP-<ANO>-104A9F`, e `#105` cancelado). Na interface web, os botões de acesso rápido no topo alternam entre as três contas:
+> **Somente para demonstração local.** O seed de demonstração só cria dados quando `SEED_DEMO=true` **e** `ENVIRONMENT` não é `production`. Sem a flag, `python -m app.seed` (e o boot do container) não cria nenhuma conta nem lote de demonstração. A senha das contas demo **não é publicada**: ela vem de `SEED_DEMO_PASSWORD` (obrigatória quando o seed está ativo) — defina uma senha forte, só para o ambiente local, e nunca reutilize uma senha que já tenha sido publicada.
 
-| Conta | Papel | E-mail | Senha | Saldo inicial no seed |
-| :--- | :--- | :--- | :--- | :--- |
-| **Helena Curadora** | `AUCTIONEER` | `curador@verzel.com.br` | `Verzel2026!` | Total `R$ 3.200,00` (crédito do Lote `#104`) |
-| **Nicolas Brito** | `BIDDER` | `nicolas@verzel.com.br` | `Verzel2026!` | Depósito `R$ 15.000,00` -> Total `R$ 11.800,00`, Comprometido `R$ 2.800,00`, Disponível `R$ 9.000,00` |
-| **Marina Silva** | `BIDDER` | `marina@verzel.com.br` | `Verzel2026!` | Total `R$ 12.000,00`, Disponível `R$ 12.000,00` |
+O script idempotente [backend/app/seed.py](backend/app/seed.py) cria 3 contas e **5 lotes** (`#101` agendado, `#102` ao vivo sem lances, `#103` ao vivo com 3 lances encadeados, `#104` encerrado e liquidado com comprovante `ARP-<ANO>-104A9F`, e `#105` cancelado). Na interface web, os botões de acesso rápido no topo alternam entre as três contas (eles só funcionam depois que o seed local foi executado):
+
+| Conta | Papel | E-mail | Saldo inicial no seed |
+| :--- | :--- | :--- | :--- |
+| **Helena Curadora** | `AUCTIONEER` | `curador@verzel.com.br` | Total `R$ 3.200,00` (crédito do Lote `#104`) |
+| **Nicolas Brito** | `BIDDER` | `nicolas@verzel.com.br` | Depósito `R$ 15.000,00` -> Total `R$ 11.800,00`, Comprometido `R$ 2.800,00`, Disponível `R$ 9.000,00` |
+| **Marina Silva** | `BIDDER` | `marina@verzel.com.br` | Total `R$ 12.000,00`, Disponível `R$ 12.000,00` |
 
 ---
 

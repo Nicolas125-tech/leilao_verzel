@@ -171,7 +171,26 @@ def _build_seeded_bid(
     )
 
 
-def _build_user(name: str, email: str, role: str, password: str = "Verzel2026!") -> User:
+def is_demo_seed_enabled() -> bool:
+    """Seed de demonstração só sob flag explícita, nunca em produção.
+
+    Retorna True apenas quando SEED_DEMO=true e ENVIRONMENT != "production".
+    """
+    return bool(settings.SEED_DEMO) and settings.ENVIRONMENT.strip().lower() != "production"
+
+
+def _require_demo_seed_password() -> str:
+    password = settings.SEED_DEMO_PASSWORD.strip()
+    if not password:
+        raise RuntimeError(
+            "SEED_DEMO está ativo, mas SEED_DEMO_PASSWORD não foi configurada. "
+            "Defina uma senha forte, só para o ambiente local de demonstração; "
+            "nunca reutilize uma senha publicada anteriormente nem use em produção."
+        )
+    return password
+
+
+def _build_user(name: str, email: str, role: str, password: str) -> User:
     user_id = uuid.uuid4()
     pub_code = generate_public_code(user_id, role)
     masked = mask_name(name, pub_code)
@@ -187,6 +206,14 @@ def _build_user(name: str, email: str, role: str, password: str = "Verzel2026!")
 
 
 async def run_seed(db: AsyncSession) -> None:
+    if not is_demo_seed_enabled():
+        logger.warning(
+            "Seed de demonstração ignorado: defina SEED_DEMO=true (e nunca com "
+            "ENVIRONMENT=production) para criar as contas e lotes de demonstração."
+        )
+        return
+    demo_password = _require_demo_seed_password()
+
     resolved_by_lot = await _resolve_all_seed_artworks()
 
     existing = await db.execute(
@@ -212,9 +239,15 @@ async def run_seed(db: AsyncSession) -> None:
 
     now = utc_now()
 
-    auctioneer = _build_user("Helena Curadora", "curador@verzel.com.br", "AUCTIONEER")
-    nicolas = _build_user("Nicolas Brito", "nicolas@verzel.com.br", "BIDDER")
-    marina = _build_user("Marina Silva", "marina@verzel.com.br", "BIDDER")
+    auctioneer = _build_user(
+        "Helena Curadora", "curador@verzel.com.br", "AUCTIONEER", demo_password
+    )
+    nicolas = _build_user(
+        "Nicolas Brito", "nicolas@verzel.com.br", "BIDDER", demo_password
+    )
+    marina = _build_user(
+        "Marina Silva", "marina@verzel.com.br", "BIDDER", demo_password
+    )
 
     db.add_all([auctioneer, nicolas, marina])
     await db.flush()
@@ -478,6 +511,13 @@ async def run_seed(db: AsyncSession) -> None:
 
 
 async def reset_demo_data(db: AsyncSession) -> None:
+    if not is_demo_seed_enabled():
+        logger.warning(
+            "reset_demo_data ignorado: o reset apaga todos os dados e só pode "
+            "rodar com o seed de demonstração ativo (SEED_DEMO=true, nunca em "
+            "produção)."
+        )
+        return
     await db.execute(delete(WinningCertificate))
     await db.execute(delete(WalletTransaction))
     await db.execute(delete(Bid))
@@ -490,6 +530,12 @@ async def reset_demo_data(db: AsyncSession) -> None:
 
 
 async def _main() -> None:
+    if not is_demo_seed_enabled():
+        logger.warning(
+            "Seed de demonstração ignorado: defina SEED_DEMO=true (e nunca com "
+            "ENVIRONMENT=production) para criar as contas e lotes de demonstração."
+        )
+        return
     if "--reset" in sys.argv:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)

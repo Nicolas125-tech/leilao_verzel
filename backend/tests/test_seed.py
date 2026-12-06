@@ -5,14 +5,24 @@ import pytest
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.crypto import format_utc_iso, verify_receipt_signature
 from app.models.base import utc_now
 from app.models.lot import Bid, Lot, WinningCertificate
 from app.models.user import User
 from app.models.wallet import Wallet
-from app.seed import reset_demo_data, run_seed
+from app.seed import is_demo_seed_enabled, reset_demo_data, run_seed
 from app.services.audit import audit_lot_bid_chain
 from app.services.lots import ensure_utc
+
+
+@pytest.fixture(autouse=True)
+def _enable_demo_seed(monkeypatch):
+    """Os testes legados deste arquivo chamam run_seed() diretamente: o seed
+    de demonstração precisa estar explicitamente ativo para eles."""
+    monkeypatch.setattr(settings, "SEED_DEMO", True)
+    monkeypatch.setattr(settings, "SEED_DEMO_PASSWORD", "SenhaLocalDeTeste123!")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
 
 
 @pytest.mark.asyncio
@@ -212,3 +222,67 @@ async def test_seed_with_unavailable_external_api_falls_back_to_local_svg(db_ses
         final_bid_hash=cert.final_bid_hash,
         settled_at_iso=format_utc_iso(cert.settled_at),
     )
+
+
+@pytest.mark.asyncio
+async def test_run_seed_disabled_without_flag_creates_nothing(
+    db_session: AsyncSession, monkeypatch
+):
+    monkeypatch.setattr(settings, "SEED_DEMO", False)
+    assert is_demo_seed_enabled() is False
+
+    await run_seed(db_session)
+
+    users_count = (await db_session.execute(select(func.count(User.id)))).scalar_one()
+    lots_count = (await db_session.execute(select(func.count(Lot.id)))).scalar_one()
+    assert users_count == 0
+    assert lots_count == 0
+
+
+@pytest.mark.asyncio
+async def test_run_seed_disabled_in_production_even_with_flag(
+    db_session: AsyncSession, monkeypatch
+):
+    monkeypatch.setattr(settings, "SEED_DEMO", True)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    assert is_demo_seed_enabled() is False
+
+    await run_seed(db_session)
+
+    users_count = (await db_session.execute(select(func.count(User.id)))).scalar_one()
+    lots_count = (await db_session.execute(select(func.count(Lot.id)))).scalar_one()
+    assert users_count == 0
+    assert lots_count == 0
+
+
+@pytest.mark.asyncio
+async def test_run_seed_enabled_without_password_raises(
+    db_session: AsyncSession, monkeypatch
+):
+    monkeypatch.setattr(settings, "SEED_DEMO", True)
+    monkeypatch.setattr(settings, "SEED_DEMO_PASSWORD", "")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    assert is_demo_seed_enabled() is True
+
+    with pytest.raises(RuntimeError, match="SEED_DEMO_PASSWORD"):
+        await run_seed(db_session)
+
+    users_count = (await db_session.execute(select(func.count(User.id)))).scalar_one()
+    assert users_count == 0
+
+
+@pytest.mark.asyncio
+async def test_reset_demo_data_disabled_does_not_delete(
+    db_session: AsyncSession, monkeypatch
+):
+    await run_seed(db_session)
+    users_before = (await db_session.execute(select(func.count(User.id)))).scalar_one()
+    assert users_before >= 3
+
+    monkeypatch.setattr(settings, "SEED_DEMO", False)
+    await reset_demo_data(db_session)
+
+    users_after = (await db_session.execute(select(func.count(User.id)))).scalar_one()
+    lots_after = (await db_session.execute(select(func.count(Lot.id)))).scalar_one()
+    assert users_after == users_before
+    assert lots_after >= 5
