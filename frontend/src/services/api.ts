@@ -1,3 +1,4 @@
+import { observeServerDate } from "../utils/serverClock.ts";
 import type {
   AuctioneerDashboard,
   AuditChain,
@@ -73,6 +74,8 @@ async function apiRequest<T>(
         ...options,
         headers,
       });
+      // Calibra o relógio do servidor com o `Date` da primeira resposta (F-4).
+      observeServerDate(response.headers.get("Date"));
     } catch (networkErr) {
       if (attempt < maxRetries) {
         await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
