@@ -47,7 +47,7 @@ O workflow `CI Pipeline` dispara em `push` e `pull_request` para as branches con
 - **Backend Tests:** Sobe um serviço real `postgres:16-alpine` com healthcheck (`pg_isready`), injeta `TEST_DATABASE_URL`, `DATABASE_URL`, `JWT_SECRET_KEY` e `HMAC_SECRET_KEY`, aplica `alembic upgrade head` em `backend/` e executa `python -m pytest backend/tests -v` diretamente contra o PostgreSQL 16.
 - **Frontend Tests & Build:** Instala dependências via `npm --prefix frontend ci`, roda `npm --prefix frontend test` (Vitest) e executa `npm --prefix frontend run build` (`tsc -b && vite build`).
 
-Na implantação em container (`backend/Dockerfile`), o comando de inicialização executa `alembic upgrade head` e sobe a API; o seed de demonstração só roda quando `SEED_DEMO=true` (e nunca com `ENVIRONMENT=production`) — sem a flag, o boot não cria nenhuma conta de demonstração. Em `ENVIRONMENT=production`, `Settings.validate_production_secrets()` falha na inicialização se `JWT_SECRET_KEY` ou `HMAC_SECRET_KEY` estiverem com os valores padrão de desenvolvimento (ou se `HMAC_SECRET_KEY` tiver menos de 32 caracteres).
+Na implantação em container (`backend/Dockerfile`), o comando de inicialização executa `alembic upgrade head`, roda o seed de demonstração só quando `SEED_DEMO=true` (e nunca com `ENVIRONMENT=production`) e sobe a API; sem a flag, o boot não cria nenhuma conta de demonstração. `JWT_SECRET_KEY` e `HMAC_SECRET_KEY` são obrigatórias e não têm valor padrão: o boot falha com erro claro se estiverem ausentes ou com menos de 32 caracteres (em qualquer ambiente). Gere chaves fortes com `python -c "import secrets; print(secrets.token_urlsafe(48))"` e configure-as via ambiente — nunca commite valores reais.
 
 ### Identidade visual (`VerzelEmblem.tsx`)
 
@@ -212,13 +212,15 @@ O Compose inicia:
 2. `backend`: executa `alembic upgrade head` e sobe a API na porta `8000`. O seed de demonstração **não** roda no boot por padrão: ele só é executado com `SEED_DEMO=true` (ver §7).
 3. `frontend`: sobe o Vite na porta `5173`.
 
+> **Segredos obrigatórios:** antes de subir, defina `JWT_SECRET_KEY` e `HMAC_SECRET_KEY` no ambiente (ou no `.env` da raiz) com pelo menos 32 caracteres cada — o Compose não define nenhum fallback e o backend falha no boot sem elas. Gere com: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+
 - Frontend local: `http://localhost:5173`
 - Docs API: `http://localhost:8000/docs`
 - Healthcheck: `http://localhost:8000/health`
 
 ### Opção B: Execução Local
 
-Configure as variáveis a partir de `.env.example` (`JWT_SECRET_KEY`, `HMAC_SECRET_KEY`, `DATABASE_URL`, `DATABASE_URL_SYNC` e opcionalmente `TEST_DATABASE_URL` para rodar os testes em PostgreSQL):
+Configure as variáveis a partir de `.env.example` (`JWT_SECRET_KEY`, `HMAC_SECRET_KEY`, `DATABASE_URL`, `DATABASE_URL_SYNC` e opcionalmente `TEST_DATABASE_URL` para rodar os testes em PostgreSQL). Copie `.env.example` para `.env` e preencha `JWT_SECRET_KEY` e `HMAC_SECRET_KEY` com chaves fortes (mínimo de 32 caracteres cada) — sem elas o boot falha com erro claro:
 
 ```bash
 cd backend
@@ -294,7 +296,7 @@ Cobertura por arquivo (17 arquivos, 81 testes):
 - `test_bidding.py` (5): primeiro lance, superação com `BID_RELEASE` imediato, rejeições (`SCHEDULED`/`ENDED`/auto-superação/saldo/mínimo), anti-sniping e cancelamento com `CANCEL_REFUND`.
 - `test_bidding_concurrency.py` (4): rajada concorrente, ordenação determinística em `lock_wallets`, unicidade de `(lot_id, sequence_number)` via `uq_bid_lot_sequence`, e `test_cross_lot_concurrent_outbids_no_deadlock` (PostgreSQL).
 - `test_catalog.py` (5) e `test_catalog_resilience.py` (6): cache em PostgreSQL (`catalog_cache`, TTL 10 min), retry/backoff, `CatalogCircuitBreaker`, cache *stale*, fallback local e snapshot no lote mesmo sem `catalog_cache`.
-- `test_crypto_and_privacy.py` (11): `public_code`, `mask_name`, HMAC-SHA256 da cadeia, `node_signature`, `compute_lot_seal`/`verify_lot_seal`, assinatura de recibo e falha rápida para segredos padrão em `production`.
+- `test_crypto_and_privacy.py` (13): `public_code`, `mask_name`, HMAC-SHA256 da cadeia, `node_signature`, `compute_lot_seal`/`verify_lot_seal`, assinatura de recibo e segredos obrigatórios via ambiente (falha no boot sem eles ou com menos de 32 caracteres).
 - `test_health_and_root.py` (2): `/` e `/health`.
 - `test_lots.py` (4): criação com snapshot e selo, permissões de leiloeiro/comprador, filtros e transições temporais.
 - `test_migrations.py` (1): migração idempotente `rechain_and_seal_legacy_data` atualizando lotes legados (`101`, `103`, `104`).

@@ -28,15 +28,17 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-leilao_verzel}
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-verzel-super-secret-jwt-key-change-in-production-32b}
-      HMAC_SECRET_KEY: ${HMAC_SECRET_KEY:-verzel-audit-hmac-sha256-secret-key-production-32b}
+      # Obrigatórias, sem fallback: defina JWT_SECRET_KEY e HMAC_SECRET_KEY
+      # no ambiente (ou no .env da raiz) com pelo menos 32 caracteres;
+      # sem elas o backend falha no boot com erro claro.
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      HMAC_SECRET_KEY: ${HMAC_SECRET_KEY}
       CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
-      ENVIRONMENT: development
       # Seed de demonstração: desativado por padrão. Só ative com
       # SEED_DEMO=true (e SEED_DEMO_PASSWORD com uma senha forte) para uso
       # local; nunca em produção.
       SEED_DEMO: ${SEED_DEMO:-false}
-      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-}
+      SEED_DEMO_PASSWORD: <redacted>
     ports:
       - "8000:8000"
 

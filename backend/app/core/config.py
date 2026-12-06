@@ -1,7 +1,7 @@
+from pydantic import ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-DEV_JWT_SECRET = "leilao_verzel_jwt_secret_dev_key_super_seguro_2026"
-DEV_HMAC_SECRET = "leilao_verzel_hmac_chain_secret_dev_key_super_seguro_2026"
+MIN_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -12,8 +12,13 @@ class Settings(BaseSettings):
     )
 
     ENVIRONMENT: str = "development"
-    JWT_SECRET_KEY: str = DEV_JWT_SECRET
-    HMAC_SECRET_KEY: str = DEV_HMAC_SECRET
+    # Segredos obrigatórios, sem nenhum valor padrão: JWT_SECRET_KEY e
+    # HMAC_SECRET_KEY precisam vir do ambiente (ou do .env). Sem eles, ou
+    # com menos de 32 caracteres, a aplicação falha no boot com erro claro.
+    # Gere chaves fortes com `python -c "import secrets;
+    # print(secrets.token_urlsafe(48))"` e nunca commite valores reais.
+    JWT_SECRET_KEY: str
+    HMAC_SECRET_KEY: str
 
     # Seed de demonstração: desativado por padrão. Só cria as contas/lotes
     # demo quando SEED_DEMO=true e ENVIRONMENT != "production". A senha das
@@ -41,17 +46,17 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
 
-    def validate_production_secrets(self) -> None:
-        if self.ENVIRONMENT.strip().lower() != "production":
-            return
-        if self.JWT_SECRET_KEY == DEV_JWT_SECRET or not self.JWT_SECRET_KEY.strip():
-            raise RuntimeError(
-                "JWT_SECRET_KEY de desenvolvimento não pode ser usada em produção."
+    @field_validator("JWT_SECRET_KEY", "HMAC_SECRET_KEY")
+    @classmethod
+    def _require_strong_secret(cls, value: str, info: ValidationInfo) -> str:
+        if len(value.strip()) < MIN_SECRET_LENGTH:
+            raise ValueError(
+                f"{info.field_name} deve ter pelo menos {MIN_SECRET_LENGTH} caracteres. "
+                "Configure uma chave forte via variável de ambiente "
+                "(ex.: python -c \"import secrets; print(secrets.token_urlsafe(48))\") "
+                "e nunca commite o valor real."
             )
-        if self.HMAC_SECRET_KEY == DEV_HMAC_SECRET or len(self.HMAC_SECRET_KEY.strip()) < 32:
-            raise RuntimeError(
-                "HMAC_SECRET_KEY inválida em produção: configure uma chave fora do banco com pelo menos 32 caracteres."
-            )
+        return value
 
 
 settings = Settings()
