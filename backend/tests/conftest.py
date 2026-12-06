@@ -36,6 +36,7 @@ os.environ.pop("no_proxy", None)
 
 import app.models.idempotency  # noqa: E402
 import app.models.lot  # noqa: E402
+import app.models.refresh_token  # noqa: E402
 import app.models.user  # noqa: E402
 import app.models.wallet  # noqa: E402
 from app.core.database import get_db  # noqa: E402

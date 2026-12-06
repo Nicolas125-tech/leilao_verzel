@@ -10,7 +10,7 @@ import React, {
 import { useNavigate } from "react-router-dom";
 import { X } from "lucide-react";
 import { useAuth } from "./AuthContext.tsx";
-import { getStoredToken } from "../services/api.ts";
+import { ensureFreshAccessToken, getStoredToken } from "../services/api.ts";
 import { formatBrlCents } from "../utils/formatters.ts";
 
 export interface AuctionNotification {
@@ -87,7 +87,7 @@ function playDiscreetChime(): void {
 export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
 
   const [notifications, setNotifications] = useState<AuctionNotification[]>([]);
@@ -206,8 +206,22 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
 
     let isSubscribed = true;
 
-    const connectWs = () => {
+    const connectWs = async () => {
       if (!isSubscribed) return;
+
+      // E-8: o access token dura 30 min e este WS só valida o token no
+      // handshake. A cada (re)conexão, garante um token fresco (renova com
+      // o refresh quando falta menos de 1 min) em vez de reutilizar o token
+      // capturado quando o efeito montou — senão, após a expiração, o
+      // reconnect entraria em loop com um token morto.
+      const fresh = await ensureFreshAccessToken();
+      if (!isSubscribed) return;
+      const freshToken = getStoredToken();
+      if (!fresh || !freshToken) {
+        // Sessão morta: desloga para não ficar reconectando sem token.
+        logout();
+        return;
+      }
 
       const customWsUrl = (
         import.meta.env.VITE_WS_URL as string | undefined
@@ -217,7 +231,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
         const normalized = customWsUrl
           .replace(/^https:\/\//, "wss://")
           .replace(/^http:\/\//, "ws://");
-        endpoint = `${normalized}/ws/notifications?token=${encodeURIComponent(token)}`;
+        endpoint = `${normalized}/ws/notifications?token=${encodeURIComponent(freshToken)}`;
       } else {
         const isProd =
           window.location.hostname !== "localhost" &&
@@ -225,7 +239,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
         const wsBase = isProd
           ? "wss://leilao-verzel.onrender.com"
           : `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}`;
-        endpoint = `${wsBase}/ws/notifications?token=${encodeURIComponent(token)}`;
+        endpoint = `${wsBase}/ws/notifications?token=${encodeURIComponent(freshToken)}`;
       }
 
       const ws = new WebSocket(endpoint);
@@ -299,7 +313,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
       ws.onclose = () => {
         if (!isSubscribed) return;
         reconnectTimeoutRef.current = window.setTimeout(() => {
-          connectWs();
+          void connectWs();
         }, 3000);
       };
 
@@ -308,7 +322,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
       };
     };
 
-    connectWs();
+    void connectWs();
 
     return () => {
       isSubscribed = false;
@@ -320,7 +334,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
         wsRef.current = null;
       }
     };
-  }, [user, dismissToast, persistNotifications]);
+  }, [user, logout, dismissToast, persistNotifications]);
 
   const unreadCount = useMemo(
     () => notifications.filter((n) => !n.read).length,

@@ -108,7 +108,7 @@ Todos os timestamps usam `DateTime(timezone=True)` (`TIMESTAMPTZ`) gerados por `
 - `generate_receipt_signature(...)` e `verify_receipt_signature(...)`: assinam e verificam `receipt:v2|{receipt_code}|{lot_id}|{winner_masked_name}|{final_amount_cents}|{final_bid_hash}|{settled_at_iso}` em tempo constante.
 
 ### 3.2. Autenticação, Privacidade e Rate Limiting (`backend/app/core/` e `backend/app/api/deps.py`)
-- **Cadastro e JWT (`auth.py`, `security.py`):** Senhas com `bcrypt`; tokens JWT (`HS256`) com `sub`, `role`, `iat` e `exp`. `POST /api/v1/auth/register` força cadastro público exclusivamente como `BIDDER` e rejeita `AUCTIONEER` com `HTTP 403`.
+- **Cadastro e JWT (`auth.py`, `security.py`):** Senhas com `bcrypt`; access tokens JWT (`HS256`, 30 min) com `sub`, `role`, `iat`, `exp`, `jti` e `ver`, mais refresh tokens opacos (7 dias, rotação a cada uso, revogáveis) na tabela `refresh_tokens`. A troca de senha (`POST /api/v1/auth/change-password`) incrementa `users.token_version` e revoga todos os refresh tokens, rejeitando imediatamente os access tokens antigos. `POST /api/v1/auth/register` força cadastro público exclusivamente como `BIDDER` e rejeita `AUCTIONEER` com `HTTP 403`.
 - **Autorização (`deps.py`):** `get_optional_current_user` para leitura pública com contexto opcional; `get_current_user`, `require_bidder` e `require_auctioneer` para rotas protegidas.
 - **Rate Limiting em memória por janela deslizante (`rate_limit.py`):** `10` tentativas inválidas de login em `900s` por par `IP + e-mail` e `30` lances por `60s` por usuário, respondendo `429 Too Many Requests` com `Retry-After`.
 - **Mascaramento público (`privacy.py`):** `generate_public_code` e `mask_name` exibem identidades como `LIC-XXXX (N***s B.)` nas listagens e feeds sem expor UUID ou e-mail.
@@ -139,8 +139,11 @@ Todos os timestamps usam `DateTime(timezone=True)` (`TIMESTAMPTZ`) gerados por `
 
 | Método | Rota | Acesso | Função |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/auth/register` | Pública (`BIDDER` apenas; `403` se `AUCTIONEER`) | Cria conta e carteira zerada e retorna JWT |
-| `POST` | `/api/v1/auth/login` | Pública (Rate limit: 10 falhas / 15 min) | Autentica credenciais e retorna JWT |
+| `POST` | `/api/v1/auth/register` | Pública (`BIDDER` apenas; `403` se `AUCTIONEER`) | Cria conta e carteira zerada e retorna par access (30 min) + refresh (7 dias) |
+| `POST` | `/api/v1/auth/login` | Pública (Rate limit: 10 falhas / 15 min) | Autentica credenciais e retorna par access (30 min) + refresh (7 dias) |
+| `POST` | `/api/v1/auth/refresh` | Pública (refresh token válido) | Rotaciona o refresh token e retorna par novo (reuso revoga a sessão) |
+| `POST` | `/api/v1/auth/logout` | Pública (refresh token) | Revoga o refresh token (idempotente) |
+| `POST` | `/api/v1/auth/change-password` | Bearer — usuário autenticado | Troca a senha, invalida access tokens antigos e revoga refresh tokens; retorna par novo |
 | `GET` | `/api/v1/auth/me` | Bearer JWT | Retorna dados do usuário autenticado |
 | `GET` | `/api/v1/wallet` e `/api/v1/wallets/me` | `BIDDER` | Saldo total, comprometido e disponível |
 | `POST` | `/api/v1/wallet/deposit` | `BIDDER` | Depósito simulado com `FOR UPDATE` (`DEPOSIT`) |
@@ -168,7 +171,7 @@ Todos os timestamps usam `DateTime(timezone=True)` (`TIMESTAMPTZ`) gerados por `
 As páginas e componentes principais estão em `frontend/src/`:
 - **Rotas (`App.tsx`):** `/` (`ShowcasePage`), `/login` (`LoginPage`, cadastro restrito a `BIDDER` sem seletor para `AUCTIONEER`), `/wallet` (`WalletPage`), `/my-bids` (`MyBidsPage`), `/auctioneer` (`AuctioneerDashboardPage`), `/lots/:id` (`LiveAuctionPage`), `/lots/:id/audit` e `/audit/:id` (`LotAuditPage`), `/receipts/:code` (`ReceiptPage`).
 - **Contextos (`frontend/src/context/`):**
-  - `AuthContext.tsx`: gerencia token JWT e sessão no `localStorage`, além de `quickSeedLogin` para alternar entre contas de demonstração na barra superior.
+  - `AuthContext.tsx`: gerencia access token (30 min) + refresh token e sessão no `localStorage`, com renovação automática em 401 e `changePassword` (que guarda o par novo), além de `quickSeedLogin` para alternar entre contas de demonstração na barra superior. O `NotificationContext.tsx` garante um token fresco a cada (re)conexão do WS de notificações.
   - `WalletContext.tsx`: sincroniza saldo total, comprometido, disponível e transações.
   - `ThemeContext.tsx`: tema claro/escuro persistido em `verzel_theme`.
   - `NotificationContext.tsx`: conecta `/ws/notifications?token=...`, persiste notificações no `localStorage` e emite toasts (`OUTBID` / `LOT_EXTENDED`) com áudio discreto opcional.
@@ -303,6 +306,7 @@ Cobertura por arquivo (17 arquivos, 81 testes):
 - `test_models.py` (3): metadados ORM, `available_balance_cents` e inicialização de `User`.
 - `test_my_disputes_api.py` (1): classificação e contadores de disputas.
 - `test_notifications_websocket.py` (3): canal `/ws/notifications`, rejeição sem JWT e broadcast de `LOT_EXTENDED`.
+- `test_jwt_refresh.py` (9): access token de 30 min com `jti`/`ver`, métrica da troca de senha (token antigo rejeitado), rotação do refresh, reuso com revogação da família, logout, expiração e compatibilidade com token legado sem `ver`.
 - `test_rate_limiting.py` (5): janela deslizante, reset, headers de IP, limite de login (`429`) e limite de lances (`429`).
 - `test_seed.py` (5): estados de ciclo de vida, idempotência, janela de 7 dias e fallback de imagens.
 - `test_settlement_and_ws.py` (6): liquidação financeira + recibo, consulta pública, listagens de licitante e leiloeiro, broadcasts WebSocket e `settle_expired_lots`.

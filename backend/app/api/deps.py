@@ -38,6 +38,15 @@ async def _resolve_user_from_credentials(
     if not user:
         return None, "Usuário não encontrado."
 
+    # E-8: o token carrega `ver` = User.token_version no momento da emissão.
+    # A troca de senha incrementa a versão, então qualquer access token
+    # emitido antes dela é rejeitado aqui — imediatamente, sem esperar os
+    # 30 minutos de expiração. Tokens emitidos antes desta mudança não
+    # trazem `ver` e são tratados como versão 0.
+    token_version = payload.get("ver", 0)
+    if token_version != user.token_version:
+        return None, "Token revogado. Faça login novamente."
+
     return user, None
 
 
