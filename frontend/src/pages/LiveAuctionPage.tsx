@@ -19,8 +19,15 @@ export const LiveAuctionPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
   const { wallet, refreshWallet } = useWallet();
-  const { lotData, bidsHistory, connectionStatus, error, reloadLot } =
-    useLotWebSocket(id);
+  const {
+    lotData,
+    bidsHistory,
+    connectionStatus,
+    error,
+    reloadLot,
+    isResyncing,
+    isStale,
+  } = useLotWebSocket(id);
   const { isMuted, toggleMute, playBidSound, playGavelSound } =
     useAuctionAudio();
 
@@ -202,12 +209,16 @@ export const LiveAuctionPage: React.FC = () => {
 
           <span
             className={`rounded-full border px-3 py-1 text-[11px] font-medium uppercase tracking-wider ${
-              connectionStatus === "CONNECTED"
+              connectionStatus === "CONNECTED" && !isResyncing
                 ? "border-status-winning/50 bg-status-winning/10 text-status-winning"
                 : "border-status-warning/50 bg-status-warning/10 text-status-warning"
             }`}
           >
-            {connectionStatus === "CONNECTED" ? "Ao vivo" : "Reconectando..."}
+            {connectionStatus === "CONNECTED"
+              ? isResyncing
+                ? "Ressincronizando..."
+                : "Ao vivo"
+              : "Reconectando..."}
           </span>
           <Link
             to={`/lots/${lotData.id}/audit`}
@@ -217,6 +228,18 @@ export const LiveAuctionPage: React.FC = () => {
           </Link>
         </div>
       </div>
+
+      {(isStale || isResyncing) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-6 rounded-sm border border-status-warning/50 bg-status-warning/10 px-4 py-2.5 text-sm text-status-warning shadow-card"
+        >
+          {isResyncing
+            ? "Conexão restabelecida — ressincronizando dados do lote. Os valores exibidos podem estar desatualizados."
+            : "Dados podem estar desatualizados — a conexão com o pregão foi perdida e ainda não foi restabelecida."}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
         <LotArtworkDetails lot={lotData} />
