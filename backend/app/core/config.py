@@ -27,6 +27,20 @@ class Settings(BaseSettings):
     SEED_DEMO: bool = False
     SEED_DEMO_PASSWORD: str = ""
 
+    # Proxies confiáveis (E-7): IPs ou CIDRs, separados por vírgula, dos
+    # proxies que podem falar pelo cliente — ex.: a rede interna do proxy
+    # do Render (`10.0.0.0/8`, o par direto visto pelo app é um IP privado
+    # 10.x). Só quando o par direto da conexão (request.client.host) está
+    # nesta lista é que o `CF-Connecting-IP` é aceito como IP do cliente
+    # (ver `core/rate_limit.py:get_client_ip`); fora dela, os cabeçalhos
+    # de proxy são ignorados e vale só `request.client.host`.
+    # Vazio (padrão) = nunca confiar em cabeçalho de proxy. Sem essa
+    # variável no Render, todos os clientes aparecem como o IP do proxy e
+    # o limite de login passa a ser por e-mail (10 falhas/15 min por
+    # conta, de qualquer origem) — o limite continua valendo, só perde
+    # a granularidade por IP.
+    TRUSTED_PROXY_IPS: str = ""
+
     POSTGRES_USER: str = "postgres"
     POSTGRES_PASSWORD: str = "postgres"
     POSTGRES_DB: str = "leilao_verzel"
