@@ -13,6 +13,7 @@ from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine, get_db
 from app.models import (
+    idempotency,  # noqa: F401
     lot,  # noqa: F401
     user,  # noqa: F401
     wallet,  # noqa: F401

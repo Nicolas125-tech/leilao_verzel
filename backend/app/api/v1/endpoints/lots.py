@@ -1,6 +1,7 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Header, Query, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_optional_current_user, require_auctioneer, require_bidder
@@ -18,6 +19,12 @@ from app.schemas.lot import (
 )
 from app.services.audit import audit_lot_bid_chain
 from app.services.bidding import place_bid
+from app.services.idempotency import (
+    acquire_idempotency_key,
+    complete_idempotency_key,
+    compute_request_fingerprint,
+    release_idempotency_key,
+)
 from app.services.lots import (
     cancel_lot,
     create_lot,
@@ -86,15 +93,51 @@ async def submit_bid(
     payload: BidCreateRequest,
     current_user: User = Depends(require_bidder),
     db: AsyncSession = Depends(get_db),
+    idempotency_key: str | None = Header(default=None),
 ):
+    # A verificação da chave vem antes do rate limit (F-6): um replay não
+    # consome o orçamento de lances do usuário.
+    claim = None
+    if idempotency_key:
+        endpoint = f"POST /lots/{lot_id}/bids"
+        fingerprint = compute_request_fingerprint(
+            endpoint,
+            {"lot_id": str(lot_id), "amount_cents": payload.amount_cents},
+        )
+        acquired = await acquire_idempotency_key(
+            db,
+            user_id=current_user.id,
+            key=idempotency_key,
+            endpoint=endpoint,
+            fingerprint=fingerprint,
+        )
+        if isinstance(acquired, JSONResponse):
+            return acquired
+        claim = acquired
+
     rate_limiter.check(
         key=f"bids:{current_user.id}",
         max_requests=30,
         window_seconds=60,
         detail="Limite de lances excedido (máximo de 30 por minuto). Aguarde antes de enviar uma nova oferta.",
     )
-    bid = await place_bid(db=db, bidder=current_user, lot_id=lot_id, payload=payload)
-    return serialize_bid(bid, current_user.id)
+    try:
+        bid = await place_bid(db=db, bidder=current_user, lot_id=lot_id, payload=payload)
+    except Exception:
+        # Qualquer falha libera a reserva, para não deixar a chave presa
+        # em "em andamento" e bloquear um retry legítimo.
+        if claim is not None:
+            await release_idempotency_key(db, claim)
+        raise
+    response = serialize_bid(bid, current_user.id)
+    if claim is not None:
+        await complete_idempotency_key(
+            db,
+            claim,
+            response_status=status.HTTP_201_CREATED,
+            response_body=response.model_dump(mode="json"),
+        )
+    return response
 
 
 @router.get("/{lot_id}/audit", response_model=AuditChainResponse)

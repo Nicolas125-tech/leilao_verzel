@@ -34,6 +34,7 @@ os.environ["HMAC_SECRET_KEY"] = "test-only-hmac-secret-key-for-pytest-suite"
 os.environ.pop("NO_PROXY", None)
 os.environ.pop("no_proxy", None)
 
+import app.models.idempotency  # noqa: E402
 import app.models.lot  # noqa: E402
 import app.models.user  # noqa: E402
 import app.models.wallet  # noqa: E402

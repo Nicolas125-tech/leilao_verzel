@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 import app.models.lot
 
 # Import all models so Base.metadata knows about all tables
+import app.models.idempotency
 import app.models.user
 import app.models.wallet  # noqa: F401
 from alembic import context
