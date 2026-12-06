@@ -46,7 +46,7 @@ jobs:
       POSTGRES_DB: leilao_verzel
       POSTGRES_HOST: localhost
       POSTGRES_PORT: 5432
-      JWT_SECRET_KEY: ci_secret_jwt_key_test_2026
+      JWT_SECRET_KEY: ci_secret_jwt_key_test_2026_extra_long
       HMAC_SECRET_KEY: ci_secret_hmac_chain_key_test_2026
 
     steps:
