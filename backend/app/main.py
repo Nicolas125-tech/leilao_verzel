@@ -7,11 +7,12 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.api.v1.router import api_router
 from app.core.config import settings
-from app.core.database import AsyncSessionLocal, engine, get_db
+from app.core.database import AsyncSessionLocal, get_db
 from app.core.migrations import assert_schema_at_alembic_head
 from app.models import (
     idempotency,  # noqa: F401
@@ -54,8 +55,17 @@ async def lifespan(app: FastAPI):
     # se o banco não estiver na revisão head, o boot falha com erro claro
     # em vez de criar tabelas por fora das migrações e mascarar uma
     # migração ausente ou fora de ordem (E-10).
-    async with engine.begin() as conn:
-        schema_head = await conn.run_sync(assert_schema_at_alembic_head)
+    # A verificação usa um engine descartável (NullPool), não o pool da
+    # aplicação: é uma conexão única de boot, e assim o lifespan não
+    # depende de conexões do pool criadas em outro event loop — o pool
+    # asyncpg é preso ao loop em que a conexão nasceu, e o lifespan pode
+    # rodar em loop diferente do das requisições (ex.: TestClient).
+    check_engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
+    try:
+        async with check_engine.begin() as conn:
+            schema_head = await conn.run_sync(assert_schema_at_alembic_head)
+    finally:
+        await check_engine.dispose()
     logger.info("Schema verificado no head do Alembic: %s", schema_head)
     worker_task = asyncio.create_task(settlement_background_worker(interval_seconds=15))
     try:
