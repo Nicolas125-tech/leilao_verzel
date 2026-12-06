@@ -36,6 +36,13 @@ def build_lot_seal(lot: Lot, secret: str | None = None) -> str:
         end_time_iso=format_utc_iso(lot.end_time),
         leader_user_id=lot.leader_user_id,
         current_bid_cents=lot.current_bid_cents,
+        title=lot.title,
+        artist=lot.artist,
+        image_url=lot.image_url,
+        starting_bid_cents=lot.starting_bid_cents,
+        min_increment_cents=lot.min_increment_cents,
+        start_time_iso=format_utc_iso(lot.start_time),
+        status=lot.status,
         secret=secret,
     )
 
@@ -79,6 +86,13 @@ async def verify_lot_integrity(
         "end_time_iso": format_utc_iso(lot.end_time),
         "leader_user_id": lot.leader_user_id,
         "current_bid_cents": lot.current_bid_cents,
+        "title": lot.title,
+        "artist": lot.artist,
+        "image_url": lot.image_url,
+        "starting_bid_cents": lot.starting_bid_cents,
+        "min_increment_cents": lot.min_increment_cents,
+        "start_time_iso": format_utc_iso(lot.start_time),
+        "status": lot.status,
     }
 
     return verify_bid_chain(

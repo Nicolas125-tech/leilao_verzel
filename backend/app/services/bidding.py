@@ -8,12 +8,10 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
 from app.core.crypto import (
     compute_bid_hash,
     compute_node_signature,
     format_utc_iso,
-    generate_bidder_pseudonym,
 )
 from app.models.base import utc_now
 from app.models.lot import Bid, Lot
@@ -202,15 +200,15 @@ async def place_bid(
         previous_hash = lot.head_hash
         bid_created_at = utc_now()
         created_at_iso = format_utc_iso(bid_created_at)
-        bidder_pseudonym = generate_bidder_pseudonym(
-            bidder.id,
-            settings.HMAC_SECRET_KEY,
-        )
-
+        # E-4: o hash do lance usa o nome mascarado ARMAZENADO
+        # (bidder.masked_name), não o pseudônimo recomputado a partir do
+        # user_id — adulterar bidder_masked_name no banco agora quebra a
+        # cadeia. Lances antigos (hash v2, com o pseudônimo) continuam
+        # válidos pela verificação dual em verify_bid_chain.
         current_hash = compute_bid_hash(
             lot_id=lot.id,
             sequence_number=sequence_number,
-            bidder_masked_name=bidder_pseudonym,
+            bidder_masked_name=bidder.masked_name,
             amount_cents=payload.amount_cents,
             created_at_iso=created_at_iso,
             previous_hash=previous_hash,
@@ -218,7 +216,7 @@ async def place_bid(
         node_signature = compute_node_signature(
             lot_id=lot.id,
             sequence_number=sequence_number,
-            pseudonym=bidder_pseudonym,
+            pseudonym=bidder.masked_name,
             amount_cents=payload.amount_cents,
             created_at_iso=created_at_iso,
             previous_hash=previous_hash,

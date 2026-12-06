@@ -21,9 +21,16 @@ def _lots_table() -> sa.TableClause:
         sa.column("id", sa.Uuid()),
         sa.column("lot_number", sa.Integer()),
         sa.column("auctioneer_id", sa.Uuid()),
+        sa.column("title", sa.String(255)),
+        sa.column("artist", sa.String(255)),
+        sa.column("image_url", sa.Text()),
+        sa.column("starting_bid_cents", sa.BigInteger()),
+        sa.column("min_increment_cents", sa.BigInteger()),
         sa.column("current_bid_cents", sa.BigInteger()),
         sa.column("leader_user_id", sa.Uuid()),
+        sa.column("start_time", sa.DateTime(timezone=True)),
         sa.column("end_time", sa.DateTime(timezone=True)),
+        sa.column("status", sa.String(20)),
         sa.column("bid_count", sa.Integer()),
         sa.column("head_hash", sa.String(64)),
         sa.column("integrity_seal", sa.String(64)),
@@ -36,6 +43,7 @@ def _bids_table() -> sa.TableClause:
         sa.column("id", sa.Uuid()),
         sa.column("lot_id", sa.Uuid()),
         sa.column("user_id", sa.Uuid()),
+        sa.column("bidder_masked_name", sa.String(80)),
         sa.column("sequence_number", sa.Integer()),
         sa.column("amount_cents", sa.BigInteger()),
         sa.column("previous_hash", sa.String(64)),
@@ -62,7 +70,16 @@ def _settlements_table() -> sa.TableClause:
 def rechain_and_seal_legacy_data(
     connection: Connection,
     secret: str | None = None,
+    version: str = "v3",
 ) -> dict[str, int]:
+    """Re-encadeia os lances e re-sela os lotes.
+
+    version="v3" (padrão, E-4): o hash do lance usa o nome mascarado
+    armazenado e o selo cobre os 7 campos novos (title, artist, image_url,
+    starting_bid_cents, min_increment_cents, start_time, status).
+    version="v2": comportamento original (pseudônimo recomputado + selo v2),
+    usado pelo downgrade da migração 0005.
+    """
     lots_t = _lots_table()
     bids_t = _bids_table()
     settlements_t = _settlements_table()
@@ -98,12 +115,17 @@ def rechain_and_seal_legacy_data(
         else:
             prev_hash = GENESIS_HASH
             for bid in bids_rows:
-                pseudonym = generate_bidder_pseudonym(bid["user_id"], secret=secret)
+                if version == "v3":
+                    name_for_hash = bid["bidder_masked_name"]
+                else:
+                    name_for_hash = generate_bidder_pseudonym(
+                        bid["user_id"], secret=secret
+                    )
                 created_at_iso = format_utc_iso(bid["created_at"])
                 curr_hash = compute_bid_hash(
                     lot_id=lot_id,
                     sequence_number=bid["sequence_number"],
-                    bidder_masked_name=pseudonym,
+                    bidder_masked_name=name_for_hash,
                     amount_cents=bid["amount_cents"],
                     created_at_iso=created_at_iso,
                     previous_hash=prev_hash,
@@ -112,7 +134,7 @@ def rechain_and_seal_legacy_data(
                 node_sig = compute_node_signature(
                     lot_id=lot_id,
                     sequence_number=bid["sequence_number"],
-                    pseudonym=pseudonym,
+                    pseudonym=name_for_hash,
                     amount_cents=bid["amount_cents"],
                     created_at_iso=created_at_iso,
                     previous_hash=prev_hash,
@@ -144,6 +166,14 @@ def rechain_and_seal_legacy_data(
             end_time_iso=format_utc_iso(lot["end_time"]),
             leader_user_id=effective_leader,
             current_bid_cents=effective_bid_cents,
+            title=lot["title"],
+            artist=lot["artist"],
+            image_url=lot["image_url"],
+            starting_bid_cents=lot["starting_bid_cents"],
+            min_increment_cents=lot["min_increment_cents"],
+            start_time_iso=format_utc_iso(lot["start_time"]),
+            status=lot["status"],
+            version=version,
             secret=secret,
         )
 

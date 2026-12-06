@@ -210,6 +210,13 @@ def test_crypto_lot_seal_and_tamper_detection():
         end_time_iso=end_iso,
         leader_user_id=leader_id,
         current_bid_cents=150000,
+        title="Nighthawks",
+        artist="Edward Hopper",
+        image_url="/artworks/nighthawks.svg",
+        starting_bid_cents=100000,
+        min_increment_cents=10000,
+        start_time_iso=t1,
+        status="LIVE",
     )
     assert verify_lot_seal(
         seal,
@@ -220,6 +227,13 @@ def test_crypto_lot_seal_and_tamper_detection():
         end_time_iso=end_iso,
         leader_user_id=leader_id,
         current_bid_cents=150000,
+        title="Nighthawks",
+        artist="Edward Hopper",
+        image_url="/artworks/nighthawks.svg",
+        starting_bid_cents=100000,
+        min_increment_cents=10000,
+        start_time_iso=t1,
+        status="LIVE",
     ) is True
 
     valid, res = verify_bid_chain(
@@ -233,6 +247,13 @@ def test_crypto_lot_seal_and_tamper_detection():
             "end_time_iso": end_iso,
             "leader_user_id": leader_id,
             "current_bid_cents": 150000,
+            "title": "Nighthawks",
+            "artist": "Edward Hopper",
+            "image_url": "/artworks/nighthawks.svg",
+            "starting_bid_cents": 100000,
+            "min_increment_cents": 10000,
+            "start_time_iso": t1,
+            "status": "LIVE",
         },
     )
     assert valid is False
