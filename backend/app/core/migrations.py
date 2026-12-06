@@ -40,13 +40,14 @@ def _single_head(script: ScriptDirectory) -> str:
     return heads[0]
 
 
-def assert_schema_at_alembic_head(connection: Connection) -> None:
+def assert_schema_at_alembic_head(connection: Connection) -> str:
     """Falha se o banco não estiver na revisão head do Alembic.
 
     Sem tabela `alembic_version` (migração nunca aplicada), com revisão
     atrasada ou desconhecida, o boot para com erro claro em vez de criar
     o schema silenciosamente. Pensado para rodar via `conn.run_sync` no
-    lifespan, sobre a conexão síncrona do engine assíncrono.
+    lifespan, sobre a conexão síncrona do engine assíncrono. Retorna a
+    revisão head verificada, para o boot poder registrá-la no log.
     """
     script = _script_directory()
     head = _single_head(script)
@@ -58,6 +59,7 @@ def assert_schema_at_alembic_head(connection: Connection) -> None:
             "Aplique as migrações com `alembic upgrade head` antes de "
             "iniciar a API; o schema só muda via Alembic."
         )
+    return head
 
 
 def stamp_schema_at_alembic_head(connection: Connection) -> None:

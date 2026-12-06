@@ -55,7 +55,8 @@ async def lifespan(app: FastAPI):
     # em vez de criar tabelas por fora das migrações e mascarar uma
     # migração ausente ou fora de ordem (E-10).
     async with engine.begin() as conn:
-        await conn.run_sync(assert_schema_at_alembic_head)
+        schema_head = await conn.run_sync(assert_schema_at_alembic_head)
+    logger.info("Schema verificado no head do Alembic: %s", schema_head)
     worker_task = asyncio.create_task(settlement_background_worker(interval_seconds=15))
     try:
         yield
