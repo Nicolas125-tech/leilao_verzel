@@ -1,6 +1,6 @@
 """refresh_tokens_and_token_version
 
-Revision ID: 0007_refresh_tokens_token_version
+Revision ID: 0007_refresh_tokens
 Revises: 0005_lot_seal_v3
 Create Date: 2026-12-06
 
@@ -8,6 +8,11 @@ Refresh token com rotação/revogação + versão de revogação do access token
 (E-8): cria a tabela `refresh_tokens` (só o hash SHA-256 do token opaco é
 persistido) e adiciona `users.token_version`, incrementado na troca de
 senha para invalidar imediatamente todos os access tokens já emitidos.
+
+O id da revisão é curto de propósito (`0007_refresh_tokens`): a coluna
+`alembic_version.version_num` é `varchar(32)` e um id maior quebra o
+`alembic upgrade head` com `value too long` — o mesmo motivo do
+encurtamento da 0003 no PR #64.
 
 ATENÇÃO À ORDEM DE MERGE: esta revisão depende de 0005_lot_seal_v3. O PR
 #75 (ainda não mergeado) criou a revisão 0006_lot_number_sequence, também
@@ -22,7 +27,7 @@ from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
-revision: str = "0007_refresh_tokens_token_version"
+revision: str = "0007_refresh_tokens"
 down_revision: Union[str, None] = "0005_lot_seal_v3"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
