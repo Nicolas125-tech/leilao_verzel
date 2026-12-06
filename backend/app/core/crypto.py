@@ -1,6 +1,6 @@
-from datetime import datetime, timezone
 import hashlib
 import hmac
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -10,10 +10,7 @@ GENESIS_HASH = "0" * 64
 
 
 def format_utc_iso(dt: datetime) -> str:
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    else:
-        dt = dt.astimezone(timezone.utc)
+    dt = dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
     return dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
@@ -36,7 +33,7 @@ def canonical_bid_payload(
     previous_hash: str,
 ) -> str:
     return (
-        f"{str(lot_id)}|{sequence_number}|{pseudonym}|"
+        f"{lot_id!s}|{sequence_number}|{pseudonym}|"
         f"{amount_cents}|{created_at_iso}|{previous_hash}"
     )
 
@@ -94,8 +91,8 @@ def _lot_seal_payload_v2(
     leader_part = str(leader_user_id) if leader_user_id is not None else "NONE"
     bid_part = str(current_bid_cents) if current_bid_cents is not None else "NONE"
     return (
-        f"lot-seal:v2|{str(lot_id)}|{bid_count}|{head_hash}|"
-        f"{str(auctioneer_id)}|{end_time_iso}|{leader_part}|{bid_part}"
+        f"lot-seal:v2|{lot_id!s}|{bid_count}|{head_hash}|"
+        f"{auctioneer_id!s}|{end_time_iso}|{leader_part}|{bid_part}"
     )
 
 
@@ -377,9 +374,13 @@ def verify_bid_chain(
                 broken_at = seq
                 reason = msg
 
+        # seq fora do tipo int já é anomalia de sequência acima; o
+        # fallback só existe para tipar a chamada (a cadeia já está
+        # quebrada nesse caso e o hash não vai conferir de qualquer forma).
+        seq_for_hash = seq if isinstance(seq, int) else expected_seq
         recalculated_v3 = compute_bid_hash(
             lot_id=bid["lot_id"],
-            sequence_number=seq,
+            sequence_number=seq_for_hash,
             bidder_masked_name=stored_name,
             amount_cents=bid["amount_cents"],
             created_at_iso=bid["created_at_iso"],
@@ -393,7 +394,7 @@ def verify_bid_chain(
         else:
             recalculated_v2 = compute_bid_hash(
                 lot_id=bid["lot_id"],
-                sequence_number=seq,
+                sequence_number=seq_for_hash,
                 bidder_masked_name=legacy_pseudonym,
                 amount_cents=bid["amount_cents"],
                 created_at_iso=bid["created_at_iso"],
@@ -422,7 +423,7 @@ def verify_bid_chain(
 
         expected_sig = compute_node_signature(
             lot_id=bid["lot_id"],
-            sequence_number=seq,
+            sequence_number=seq_for_hash,
             pseudonym=effective_pseudonym,
             amount_cents=bid["amount_cents"],
             created_at_iso=bid["created_at_iso"],
@@ -525,7 +526,7 @@ def generate_receipt_signature(
     secret: str | None = None,
 ) -> str:
     payload = (
-        f"receipt:v2|{receipt_code}|{str(lot_id)}|{winner_masked_name}|"
+        f"receipt:v2|{receipt_code}|{lot_id!s}|{winner_masked_name}|"
         f"{final_amount_cents}|{final_bid_hash}|{settled_at_iso}"
     )
     return _hmac_hex(payload, secret=secret)

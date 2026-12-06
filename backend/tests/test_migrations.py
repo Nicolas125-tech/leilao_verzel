@@ -1,7 +1,7 @@
-from datetime import timedelta
 import hashlib
 import hmac
 import uuid
+from datetime import timedelta
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -213,7 +213,7 @@ async def test_rechain_and_seal_legacy_data_upgrades_lots_101_103_104(
             ]
         )
         await session.flush()
-        session.add_all(legacy_bids + [legacy_cert])
+        session.add_all([*legacy_bids, legacy_cert])
         await session.commit()
 
         # Before migration, legacy lots 101, 103 and 104 fail audit & receipt fails v2 verification.

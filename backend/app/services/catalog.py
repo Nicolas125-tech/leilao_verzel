@@ -1,11 +1,13 @@
 import asyncio
 import copy
-from datetime import datetime, timedelta, timezone
 import logging
 import random
 import re
 import time
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
 from typing import Any
+
 import httpx
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -175,7 +177,7 @@ async def fetch_external_artworks(
     limit: int = 12,
     max_attempts: int = 3,
 ) -> list[dict[str, Any]]:
-    params = {
+    params: dict[str, str | int] = {
         "q": query.strip() if query and query.strip() else "painting",
         "has_image": 1,
         "limit": limit,
@@ -271,10 +273,8 @@ async def _get_cache_entry(
         return result.scalar_one_or_none()
     except SQLAlchemyError as exc:
         logger.warning("Tabela catalog_cache indisponível na leitura (%s); ignorando cache.", exc)
-        try:
+        with suppress(SQLAlchemyError):
             await db.rollback()
-        except SQLAlchemyError:
-            pass
         return None
 
 
@@ -287,7 +287,7 @@ async def _save_cache_entry(
     if db is None:
         return
     try:
-        now_utc = datetime.now(timezone.utc)
+        now_utc = datetime.now(UTC)
         expires_at = now_utc + timedelta(minutes=CACHE_TTL_MINUTES)
         existing = await _get_cache_entry(db, cache_key)
 
@@ -308,10 +308,8 @@ async def _save_cache_entry(
         await db.commit()
     except SQLAlchemyError as exc:
         logger.warning("Não foi possível persistir cache em catalog_cache (%s).", exc)
-        try:
+        with suppress(SQLAlchemyError):
             await db.rollback()
-        except SQLAlchemyError:
-            pass
 
 
 async def search_catalog(
@@ -321,7 +319,7 @@ async def search_catalog(
     db: AsyncSession | None = None,
 ) -> list[dict[str, Any]]:
     cache_key = _build_cache_key(query, skip, limit)
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     cached_entry = await _get_cache_entry(db, cache_key)
 
     if (

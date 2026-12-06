@@ -1,7 +1,7 @@
 from unittest.mock import AsyncMock, patch
+
 import httpx
 import pytest
-
 
 MOCK_CLEVELAND_API_PAYLOAD = {
     "data": [

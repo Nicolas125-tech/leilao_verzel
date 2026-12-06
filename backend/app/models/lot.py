@@ -1,16 +1,16 @@
+import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
-import uuid
 from uuid import UUID
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
     Integer,
-    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -22,7 +22,7 @@ from app.core.crypto import GENESIS_HASH
 from app.models.base import Base, TimestampMixin, utc_now
 
 if TYPE_CHECKING:
-    from app.models.user import User
+    pass
 
 
 class Lot(Base, TimestampMixin):

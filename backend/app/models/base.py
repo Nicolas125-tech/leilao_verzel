@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import DateTime
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -8,7 +8,7 @@ _last_utc_ts: datetime | None = None
 
 def utc_now() -> datetime:
     global _last_utc_ts
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if _last_utc_ts is not None and now <= _last_utc_ts:
         now = _last_utc_ts + timedelta(microseconds=1)
     _last_utc_ts = now

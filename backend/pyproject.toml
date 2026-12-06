@@ -37,3 +37,34 @@ python_functions = ["test_*"]
 filterwarnings = [
     "ignore::DeprecationWarning",
 ]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+
+[tool.ruff.lint]
+# E pycodestyle, F pyflakes, I isort, UP pyupgrade, B flake8-bugbear,
+# SIM flake8-simplify, RUF regras próprias do ruff.
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = [
+    # FastAPI usa Depends() como default de parâmetro por desenho; não é
+    # o "call em default mutável" que B008 quer pegar.
+    "B008",
+    # `except Exception` é intencional nos pontos de borda (worker de
+    # liquidação, lifespan, liberação de claim de idempotência): o erro é
+    # logado e a operação falha de forma segura, nunca silenciada.
+    "BLE001",
+    # Não há formatador no pipeline e as linhas longas são, na maioria,
+    # URLs e strings de teste que não encurtam sem piorar a leitura.
+    "E501",
+]
+
+[tool.mypy]
+python_version = "3.12"
+# O plugin do pydantic ensina o mypy a tratar BaseSettings (os valores vêm
+# de variáveis de ambiente em runtime) e @computed_field sobre @property.
+plugins = ["pydantic.mypy"]
+warn_return_any = true
+warn_unused_ignores = true
+no_implicit_reexport = true
+exclude = ["alembic/versions/"]

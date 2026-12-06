@@ -1,8 +1,8 @@
 import uuid
+
 from app.models.base import Base
-from app.models.lot import Bid, Lot, WinningCertificate
 from app.models.user import User
-from app.models.wallet import Wallet, WalletTransaction
+from app.models.wallet import Wallet
 
 
 def test_models_metadata_registration():

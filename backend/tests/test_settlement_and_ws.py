@@ -1,8 +1,9 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
-from fastapi.testclient import TestClient
+
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,7 +51,7 @@ async def _create_live_lot(
     starting_bid_cents: int = 100000,
     min_increment_cents: int = 10000,
 ) -> dict:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     resp = await client.post(
         "/api/v1/lots",
         headers={"Authorization": f"Bearer {auctioneer_token}"},
@@ -75,7 +76,7 @@ async def _create_live_lot(
 async def _expire_lot_in_db(db_session: AsyncSession, lot_id: str) -> None:
     res = await db_session.execute(select(Lot).where(Lot.id == UUID(lot_id)))
     lot_obj = res.scalar_one()
-    lot_obj.end_time = datetime.now(timezone.utc) - timedelta(seconds=10)
+    lot_obj.end_time = datetime.now(UTC) - timedelta(seconds=10)
     lot_obj.integrity_seal = build_lot_seal(lot_obj)
     await db_session.commit()
 
@@ -288,32 +289,31 @@ async def test_websocket_lot_events_broadcast(
     lot = await _create_live_lot(client, auctioneer["access_token"])
     lot_id = lot["id"]
 
-    with TestClient(app) as sync_client:
-        with sync_client.websocket_connect(f"/ws/lots/{lot_id}") as ws:
-            bid_resp = await client.post(
-                f"/api/v1/lots/{lot_id}/bids",
-                headers={"Authorization": f"Bearer {bidder['access_token']}"},
-                json={"amount_cents": 110000},
-            )
-            assert bid_resp.status_code == 201
+    with TestClient(app) as sync_client, sync_client.websocket_connect(f"/ws/lots/{lot_id}") as ws:
+        bid_resp = await client.post(
+            f"/api/v1/lots/{lot_id}/bids",
+            headers={"Authorization": f"Bearer {bidder['access_token']}"},
+            json={"amount_cents": 110000},
+        )
+        assert bid_resp.status_code == 201
 
-            msg1 = ws.receive_json()
-            assert msg1["event"] == "NEW_BID"
-            assert msg1["lot_id"] == lot_id
-            assert msg1["bid"]["amount_cents"] == 110000
-            assert "user_id" not in msg1["bid"]
-            assert "leader_user_id" not in msg1
-            assert "leader_user_id" not in msg1["lot"]
+        msg1 = ws.receive_json()
+        assert msg1["event"] == "NEW_BID"
+        assert msg1["lot_id"] == lot_id
+        assert msg1["bid"]["amount_cents"] == 110000
+        assert "user_id" not in msg1["bid"]
+        assert "leader_user_id" not in msg1
+        assert "leader_user_id" not in msg1["lot"]
 
-            await _expire_lot_in_db(db_session, lot_id)
-            await client.get(f"/api/v1/lots/{lot_id}")
+        await _expire_lot_in_db(db_session, lot_id)
+        await client.get(f"/api/v1/lots/{lot_id}")
 
-            msg2 = ws.receive_json()
-            assert msg2["event"] == "LOT_SETTLED"
-            assert msg2["lot_id"] == lot_id
-            assert msg2["certificate"]["receipt_code"].startswith("ARP-")
-            assert "winner_user_id" not in msg2["certificate"]
-            assert "auctioneer_user_id" not in msg2["certificate"]
+        msg2 = ws.receive_json()
+        assert msg2["event"] == "LOT_SETTLED"
+        assert msg2["lot_id"] == lot_id
+        assert msg2["certificate"]["receipt_code"].startswith("ARP-")
+        assert "winner_user_id" not in msg2["certificate"]
+        assert "auctioneer_user_id" not in msg2["certificate"]
 
 
 

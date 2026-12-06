@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { ArtworkFrame } from "../ArtworkFrame.tsx";
 import { lotsApi } from "../../services/api.ts";
-import type { DisputeItem, MyDisputesResponse } from "../../types/api.ts";
+import type { MyDisputesResponse } from "../../types/api.ts";
 import { formatBrlCents } from "../../utils/formatters.ts";
 
 export type DisputeTabKey = "ALL" | "IN_DISPUTE" | "WON" | "LOST";

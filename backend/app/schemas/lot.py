@@ -1,6 +1,7 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
+
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 from app.core.crypto import format_utc_iso
@@ -12,8 +13,8 @@ if TYPE_CHECKING:
 
 def _to_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 class LotCreateRequest(BaseModel):
@@ -52,7 +53,9 @@ class CertificateSummaryResponse(BaseModel):
     receipt_signature: str
     settled_at: datetime
 
-    @computed_field
+    # O plugin do pydantic não ensina o mypy sobre @computed_field acima de
+    # @property (ordem exigida pelo pydantic v2); o decorador está correto.
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def settled_at_iso(self) -> str:
         return format_utc_iso(self.settled_at)
@@ -100,7 +103,7 @@ def serialize_bid(bid: "Bid", viewer_user_id: UUID | None = None) -> BidResponse
 def serialize_lot(lot: "Lot", viewer_user_id: UUID | None = None) -> LotResponse:
     resp = LotResponse.model_validate(lot)
     if viewer_user_id is not None:
-        for serialized_bid, raw_bid in zip(resp.bids, lot.bids or []):
+        for serialized_bid, raw_bid in zip(resp.bids, lot.bids or [], strict=True):
             serialized_bid.is_own_bid = (raw_bid.user_id == viewer_user_id)
         resp.is_user_leading = bool(
             lot.leader_user_id is not None and lot.leader_user_id == viewer_user_id

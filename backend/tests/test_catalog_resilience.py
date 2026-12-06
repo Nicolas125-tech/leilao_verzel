@@ -1,12 +1,13 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
+
 import httpx
 import pytest
 from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.lot import CatalogCache
 import app.services.catalog as catalog_service
+from app.models.lot import CatalogCache
 from app.services.catalog import (
     LOCAL_FALLBACK_ARTWORKS,
     STALE_CACHE_NOTICE,
@@ -122,7 +123,7 @@ async def test_slow_external_api_timeout_retries_with_backoff_and_returns_stale_
         warm_resp = await client.get("/api/v1/catalog?q=monet&skip=0&limit=12")
         assert warm_resp.status_code == 200
 
-    past_time = datetime.now(timezone.utc) - timedelta(minutes=15)
+    past_time = datetime.now(UTC) - timedelta(minutes=15)
     await db_session.execute(update(CatalogCache).values(expires_at=past_time))
     await db_session.commit()
 
@@ -232,7 +233,7 @@ async def test_lot_creation_persists_immutable_artwork_snapshot_independent_of_e
     )
     token = reg["access_token"]
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     create_resp = await client.post(
         "/api/v1/lots",
         headers={"Authorization": f"Bearer {token}"},

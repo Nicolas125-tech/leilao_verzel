@@ -1,7 +1,7 @@
 import os
-from pathlib import Path
 import sys
 import uuid
+from pathlib import Path
 
 import httpx
 import pytest
@@ -34,10 +34,10 @@ os.environ["HMAC_SECRET_KEY"] = "test-only-hmac-secret-key-for-pytest-suite"
 os.environ.pop("NO_PROXY", None)
 os.environ.pop("no_proxy", None)
 
-import app.models.idempotency  # noqa: E402, F401
-import app.models.lot  # noqa: E402, F401
-import app.models.user  # noqa: E402, F401
-import app.models.wallet  # noqa: E402, F401
+import app.models.idempotency  # noqa: E402
+import app.models.lot  # noqa: E402
+import app.models.user  # noqa: E402
+import app.models.wallet  # noqa: E402
 from app.core.database import get_db  # noqa: E402
 from app.core.privacy import generate_public_code, mask_name  # noqa: E402
 from app.core.rate_limit import rate_limiter  # noqa: E402
