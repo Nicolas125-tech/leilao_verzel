@@ -45,7 +45,18 @@ export interface UseLotWebSocketResult {
   bidsHistory: Bid[];
   connectionStatus: WsConnectionStatus;
   error: string | null;
-  reloadLot: () => Promise<void>;
+  reloadLot: () => Promise<boolean>;
+  /**
+   * True enquanto uma ressincronização pós-reconexão está em andamento
+   * (F-3). Enquanto for true, os dados exibidos podem estar desatualizados.
+   */
+  isResyncing: boolean;
+  /**
+   * True quando a conexão caiu (ou a ressincronização falhou) e os dados
+   * exibidos podem estar desatualizados (F-3). Volta a false quando uma
+   * ressincronização conclui com sucesso.
+   */
+  isStale: boolean;
 }
 
 const calculateBackoffWithJitter = (retryCount: number): number => {
@@ -63,37 +74,58 @@ export function useLotWebSocket(lotId: string | undefined): UseLotWebSocketResul
   const [connectionStatus, setConnectionStatus] =
     useState<WsConnectionStatus>("CONNECTING");
   const [error, setError] = useState<string | null>(null);
+  const [isResyncing, setIsResyncing] = useState<boolean>(false);
+  const [isStale, setIsStale] = useState<boolean>(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const retryCountRef = useRef<number>(0);
   const isMountedRef = useRef<boolean>(true);
   const userRef = useRef(user);
+  // True após o primeiro onopen: distingue a conexão inicial de uma
+  // reconexão (F-3 — só reconexões precisam ressincronizar).
+  const hasConnectedRef = useRef<boolean>(false);
 
   useEffect(() => {
     userRef.current = user;
   }, [user]);
 
-  const reloadLot = useCallback(async () => {
-    if (!lotId) return;
+  /**
+   * Recarrega o lote a partir da API, substituindo o histórico pelo estado
+   * autoritativo do servidor (dedup por id e ordenação por sequence_number
+   * preservados: o servidor devolve os lances e eles são reordenados aqui).
+   * Retorna true quando a recarga concluiu com sucesso.
+   */
+  const reloadLot = useCallback(async (): Promise<boolean> => {
+    if (!lotId) return false;
     try {
       const fresh = await lotsApi.getById(lotId);
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current) return false;
       setLotData(fresh);
       const sortedBids = [...(fresh.bids || [])].sort(
         (a, b) => b.sequence_number - a.sequence_number,
       );
       setBidsHistory(sortedBids);
       setError(null);
+      return true;
     } catch (err) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current) return false;
       setError(
         err instanceof Error
           ? err.message
           : "Falha ao carregar dados do lote.",
       );
+      return false;
     }
   }, [lotId]);
+
+  // Ref para a versão mais recente de reloadLot, usada dentro do onopen
+  // (o efeito da conexão não depende de reloadLot para não recriar o
+  // socket a cada render).
+  const reloadLotRef = useRef(reloadLot);
+  useEffect(() => {
+    reloadLotRef.current = reloadLot;
+  }, [reloadLot]);
 
   useEffect(() => {
     void reloadLot();
@@ -128,8 +160,27 @@ export function useLotWebSocket(lotId: string | undefined): UseLotWebSocketResul
 
       socket.onopen = () => {
         if (!isMountedRef.current) return;
+        // F-3: a primeira conexão já tem os dados da carga inicial; toda
+        // reconexão precisa ressincronizar, porque lances ocorridos
+        // durante a queda nunca chegam via WebSocket.
+        const isReconnect = hasConnectedRef.current;
+        hasConnectedRef.current = true;
         retryCountRef.current = 0;
         setConnectionStatus("CONNECTED");
+        if (isReconnect) {
+          const socketAtOpen = socket;
+          setIsStale(true);
+          setIsResyncing(true);
+          void reloadLotRef.current().then((ok) => {
+            // Ignora o resultado se o componente desmontou ou se outro
+            // socket já assumiu (nova queda durante a ressincronização).
+            if (!isMountedRef.current || wsRef.current !== socketAtOpen) return;
+            setIsResyncing(false);
+            if (ok) setIsStale(false);
+            // Se falhou, isStale permanece true (e o erro de reloadLot já
+            // está em `error`); a próxima mensagem/reconexão tenta de novo.
+          });
+        }
       };
 
       socket.onmessage = (event: MessageEvent) => {
@@ -233,6 +284,11 @@ export function useLotWebSocket(lotId: string | undefined): UseLotWebSocketResul
       socket.onclose = () => {
         if (!isMountedRef.current) return;
         setConnectionStatus("DISCONNECTED");
+        // F-3: a partir da queda, preço e histórico exibidos podem estar
+        // desatualizados — o aviso só sai quando a ressincronização
+        // pós-reconexão concluir com sucesso.
+        setIsStale(true);
+        setIsResyncing(false);
         retryCountRef.current += 1;
         const delay = calculateBackoffWithJitter(retryCountRef.current);
         reconnectTimerRef.current = window.setTimeout(() => {
@@ -264,5 +320,7 @@ export function useLotWebSocket(lotId: string | undefined): UseLotWebSocketResul
     connectionStatus,
     error,
     reloadLot,
+    isResyncing,
+    isStale,
   };
 }
