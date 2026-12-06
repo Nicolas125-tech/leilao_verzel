@@ -60,7 +60,7 @@ O componente [VerzelEmblem.tsx](frontend/src/components/VerzelEmblem.tsx) combin
 O esquema é gerenciado por Alembic em [backend/alembic/versions/](backend/alembic/versions) com três revisões:
 - `0001_initial_schema`: tabelas principais (`users`, `wallets`, `wallet_transactions`, `lots`, `bids`, `settlements`).
 - `0002_add_catalog_cache`: criação da tabela `catalog_cache`.
-- `0003_hmac_audit_seal_and_constraints`: adiciona `lots.integrity_seal` e `bids.node_signature`, ajusta default de `lots.head_hash` para `GENESIS_HASH`, garante `uq_bid_lot_sequence` e índice único em `bids.current_hash`, e executa `rechain_and_seal_legacy_data` (`backend/app/core/migration_helpers.py`) para reencadear lances legados com HMAC v2 e selar lotes existentes (como os lotes `101`, `103` e `104` de implantações anteriores).
+- `0003_hmac_audit_seal`: adiciona `lots.integrity_seal` e `bids.node_signature`, ajusta default de `lots.head_hash` para `GENESIS_HASH`, garante `uq_bid_lot_sequence` e índice único em `bids.current_hash`, e executa `rechain_and_seal_legacy_data` (`backend/app/core/migration_helpers.py`) para reencadear lances legados com HMAC v2 e selar lotes existentes (como os lotes `101`, `103` e `104` de implantações anteriores).
 
 Todos os timestamps usam `DateTime(timezone=True)` (`TIMESTAMPTZ`) gerados por `utc_now()` em [base.py](backend/app/models/base.py). `TimestampMixin` fornece `created_at`.
 

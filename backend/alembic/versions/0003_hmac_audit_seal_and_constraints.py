@@ -1,6 +1,6 @@
-"""hmac_audit_seal_and_constraints
+"""hmac_audit_seal
 
-Revision ID: 0003_hmac_audit_seal_and_constraints
+Revision ID: 0003_hmac_audit_seal
 Revises: 0002_add_catalog_cache
 Create Date: 2026-11-21 23:25:00.000000
 
@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.core.crypto import GENESIS_HASH
 from app.core.migration_helpers import rechain_and_seal_legacy_data
 
-revision: str = "0003_hmac_audit_seal_and_constraints"
+revision: str = "0003_hmac_audit_seal"
 down_revision: Union[str, None] = "0002_add_catalog_cache"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
