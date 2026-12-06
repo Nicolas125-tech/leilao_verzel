@@ -2,7 +2,12 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { CountdownBadge } from "../CountdownBadge.tsx";
 import type { Lot, User, Wallet } from "../../types/api.ts";
-import { calculateCountdown, formatBrlCents } from "../../utils/formatters.ts";
+import {
+  calculateCountdown,
+  formatBrlCents,
+  parseBrlToCents,
+} from "../../utils/formatters.ts";
+import { validateBidAmount } from "../../utils/bidValidation.ts";
 
 function formatLotStatusLabel(status: string): string {
   switch (status) {
@@ -53,6 +58,11 @@ export const BidControlPanel: React.FC<BidControlPanelProps> = ({
 }) => {
   const countdownState = calculateCountdown(lot.end_time);
 
+  // Erro de validação local do campo de lance, exibido junto ao input sem
+  // chamar a API (F-2). O feedback vindo da página (bidFeedback) continua
+  // cobrindo os botões rápidos e os erros do servidor.
+  const [fieldError, setFieldError] = React.useState<string | null>(null);
+
   const quickAmounts = [
     { label: "Mínimo", cents: minRequiredCents },
     {
@@ -67,9 +77,21 @@ export const BidControlPanel: React.FC<BidControlPanelProps> = ({
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const sanitized = customBidInput.trim().replace(/\./g, "").replace(",", ".");
-    const val = parseFloat(sanitized);
-    const cents = isNaN(val) ? 0 : Math.round(val * 100);
+    // F-2: usa o parse compartilhado (antes havia um parseFloat próprio aqui)
+    // e valida localmente antes de chamar onSubmitBid — sem POST quando a
+    // validação falha, com o erro exibido junto ao campo.
+    const cents = parseBrlToCents(customBidInput);
+    const validationError = validateBidAmount({
+      amountCents: cents,
+      minRequiredCents,
+      availableBalanceCents: wallet ? wallet.available_balance_cents : null,
+      lotStatus: lot.status,
+    });
+    if (validationError) {
+      setFieldError(validationError);
+      return;
+    }
+    setFieldError(null);
     await onSubmitBid(cents);
   };
 
@@ -225,30 +247,49 @@ export const BidControlPanel: React.FC<BidControlPanelProps> = ({
               )}
 
               <div className="grid grid-cols-3 gap-2">
-                {quickAmounts.map((q) => (
-                  <button
-                    key={q.label}
-                    type="button"
-                    disabled={isSubmittingBid}
-                    onClick={() => void onSubmitBid(q.cents)}
-                    className="rounded-sm border border-paper-border dark:border-charcoal-border bg-paper-bg dark:bg-charcoal-bg px-2 py-2 text-center transition-colors motion-reduce:transition-none hover:border-primary disabled:opacity-50"
-                  >
-                    <span className="block text-[10px] text-paper-subtext dark:text-charcoal-subtext">
-                      {q.label}
-                    </span>
-                    <span className="mt-0.5 block font-mono text-xs font-bold tabular-nums text-paper-text dark:text-charcoal-text">
-                      {formatBrlCents(q.cents)}
-                    </span>
-                  </button>
-                ))}
+                {quickAmounts.map((q) => {
+                  // F-2: botão rápido acima do saldo disponível não pode ser
+                  // clicado — o clique só geraria um erro depois do POST.
+                  // (O formulário inteiro só existe com o lote LIVE; o status
+                  // é revalidado em handleBidSubmission por segurança.)
+                  const exceedsBalance =
+                    wallet !== null &&
+                    q.cents > wallet.available_balance_cents;
+                  return (
+                    <button
+                      key={q.label}
+                      type="button"
+                      disabled={isSubmittingBid || exceedsBalance}
+                      title={
+                        exceedsBalance
+                          ? `Valor acima do saldo disponível (${formatBrlCents(wallet.available_balance_cents)})`
+                          : undefined
+                      }
+                      onClick={() => void onSubmitBid(q.cents)}
+                      className="rounded-sm border border-paper-border dark:border-charcoal-border bg-paper-bg dark:bg-charcoal-bg px-2 py-2 text-center transition-colors motion-reduce:transition-none hover:border-primary disabled:opacity-50"
+                    >
+                      <span className="block text-[10px] text-paper-subtext dark:text-charcoal-subtext">
+                        {q.label}
+                      </span>
+                      <span className="mt-0.5 block font-mono text-xs font-bold tabular-nums text-paper-text dark:text-charcoal-text">
+                        {formatBrlCents(q.cents)}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
 
               <form onSubmit={(e) => void handleFormSubmit(e)} className="flex gap-2 pt-1">
                 <input
                   type="text"
                   value={customBidInput}
-                  onChange={(e) => onCustomBidInputChange(e.target.value)}
+                  onChange={(e) => {
+                    setFieldError(null);
+                    onCustomBidInputChange(e.target.value);
+                  }}
                   aria-label="Valor do lance em reais"
+                  aria-invalid={fieldError !== null}
+                  aria-describedby={fieldError ? "bid-field-error" : undefined}
                   placeholder="3000,00"
                   className="h-[42px] flex-1 rounded-sm border border-paper-border dark:border-charcoal-border bg-paper-bg dark:bg-charcoal-bg px-3.5 font-mono text-sm tabular-nums"
                 />
@@ -260,6 +301,15 @@ export const BidControlPanel: React.FC<BidControlPanelProps> = ({
                   {isSubmittingBid ? "Enviando..." : "Dar lance"}
                 </button>
               </form>
+              {fieldError && (
+                <p
+                  id="bid-field-error"
+                  role="alert"
+                  className="rounded-sm border border-status-outbid bg-status-outbid/10 px-3 py-2 text-xs font-medium text-status-outbid"
+                >
+                  {fieldError}
+                </p>
+              )}
             </div>
           )}
         </div>
