@@ -82,6 +82,58 @@ def compute_node_signature(
     return _hmac_hex(f"bid-sig:v2|{payload}|{current_hash}", secret=secret)
 
 
+def _lot_seal_payload_v2(
+    lot_id: str | UUID,
+    bid_count: int,
+    head_hash: str,
+    auctioneer_id: str | UUID,
+    end_time_iso: str,
+    leader_user_id: str | UUID | None,
+    current_bid_cents: int | None,
+) -> str:
+    leader_part = str(leader_user_id) if leader_user_id is not None else "NONE"
+    bid_part = str(current_bid_cents) if current_bid_cents is not None else "NONE"
+    return (
+        f"lot-seal:v2|{str(lot_id)}|{bid_count}|{head_hash}|"
+        f"{str(auctioneer_id)}|{end_time_iso}|{leader_part}|{bid_part}"
+    )
+
+
+def _lot_seal_payload_v3(
+    lot_id: str | UUID,
+    bid_count: int,
+    head_hash: str,
+    auctioneer_id: str | UUID,
+    end_time_iso: str,
+    leader_user_id: str | UUID | None,
+    current_bid_cents: int | None,
+    title: str,
+    artist: str,
+    image_url: str,
+    starting_bid_cents: int,
+    min_increment_cents: int,
+    start_time_iso: str,
+    status: str,
+) -> str:
+    # E-4: o selo v3 cobre também os campos que definem o leilão. Sem eles,
+    # adulterar valor inicial, incremento, janela ou título não quebrava o
+    # selo. Os campos entram na ordem fixa abaixo; mudar a ordem invalida
+    # todos os selos v3 já emitidos.
+    base = _lot_seal_payload_v2(
+        lot_id=lot_id,
+        bid_count=bid_count,
+        head_hash=head_hash,
+        auctioneer_id=auctioneer_id,
+        end_time_iso=end_time_iso,
+        leader_user_id=leader_user_id,
+        current_bid_cents=current_bid_cents,
+    ).replace("lot-seal:v2|", "lot-seal:v3|", 1)
+    return (
+        f"{base}|{title}|{artist}|{image_url}|"
+        f"{starting_bid_cents}|{min_increment_cents}|{start_time_iso}|{status}"
+    )
+
+
 def compute_lot_seal(
     lot_id: str | UUID,
     bid_count: int,
@@ -90,14 +142,59 @@ def compute_lot_seal(
     end_time_iso: str,
     leader_user_id: str | UUID | None,
     current_bid_cents: int | None,
+    title: str | None = None,
+    artist: str | None = None,
+    image_url: str | None = None,
+    starting_bid_cents: int | None = None,
+    min_increment_cents: int | None = None,
+    start_time_iso: str | None = None,
+    status: str | None = None,
+    version: str = "v3",
     secret: str | None = None,
 ) -> str:
-    leader_part = str(leader_user_id) if leader_user_id is not None else "NONE"
-    bid_part = str(current_bid_cents) if current_bid_cents is not None else "NONE"
-    payload = (
-        f"lot-seal:v2|{str(lot_id)}|{bid_count}|{head_hash}|"
-        f"{str(auctioneer_id)}|{end_time_iso}|{leader_part}|{bid_part}"
-    )
+    """Calcula o selo do lote. v3 (padrão) exige os 7 campos novos (E-4);
+    sem eles, ou com version="v2", calcula o selo v2 legado."""
+    if version == "v3":
+        v3_fields = (
+            title,
+            artist,
+            image_url,
+            starting_bid_cents,
+            min_increment_cents,
+            start_time_iso,
+            status,
+        )
+        if any(field is None for field in v3_fields):
+            raise ValueError(
+                "compute_lot_seal v3 exige title, artist, image_url, "
+                "starting_bid_cents, min_increment_cents, start_time_iso e status."
+            )
+        payload = _lot_seal_payload_v3(
+            lot_id=lot_id,
+            bid_count=bid_count,
+            head_hash=head_hash,
+            auctioneer_id=auctioneer_id,
+            end_time_iso=end_time_iso,
+            leader_user_id=leader_user_id,
+            current_bid_cents=current_bid_cents,
+            title=title,  # type: ignore[arg-type]
+            artist=artist,  # type: ignore[arg-type]
+            image_url=image_url,  # type: ignore[arg-type]
+            starting_bid_cents=starting_bid_cents,  # type: ignore[arg-type]
+            min_increment_cents=min_increment_cents,  # type: ignore[arg-type]
+            start_time_iso=start_time_iso,  # type: ignore[arg-type]
+            status=status,  # type: ignore[arg-type]
+        )
+    else:
+        payload = _lot_seal_payload_v2(
+            lot_id=lot_id,
+            bid_count=bid_count,
+            head_hash=head_hash,
+            auctioneer_id=auctioneer_id,
+            end_time_iso=end_time_iso,
+            leader_user_id=leader_user_id,
+            current_bid_cents=current_bid_cents,
+        )
     return _hmac_hex(payload, secret=secret)
 
 
@@ -110,11 +207,51 @@ def verify_lot_seal(
     end_time_iso: str,
     leader_user_id: str | UUID | None,
     current_bid_cents: int | None,
+    title: str | None = None,
+    artist: str | None = None,
+    image_url: str | None = None,
+    starting_bid_cents: int | None = None,
+    min_increment_cents: int | None = None,
+    start_time_iso: str | None = None,
+    status: str | None = None,
     secret: str | None = None,
 ) -> bool:
+    """Verificação dual (E-4): aceita o selo v3 e, como fallback, o selo v2
+    legado. Lotes ainda não re-selados pela migração 0005 continuam válidos;
+    depois dela, todo selo passa a ser v3."""
     if not stored_seal:
         return False
-    expected = compute_lot_seal(
+    v3_fields = (
+        title,
+        artist,
+        image_url,
+        starting_bid_cents,
+        min_increment_cents,
+        start_time_iso,
+        status,
+    )
+    if all(field is not None for field in v3_fields):
+        expected_v3 = compute_lot_seal(
+            lot_id=lot_id,
+            bid_count=bid_count,
+            head_hash=head_hash,
+            auctioneer_id=auctioneer_id,
+            end_time_iso=end_time_iso,
+            leader_user_id=leader_user_id,
+            current_bid_cents=current_bid_cents,
+            title=title,
+            artist=artist,
+            image_url=image_url,
+            starting_bid_cents=starting_bid_cents,
+            min_increment_cents=min_increment_cents,
+            start_time_iso=start_time_iso,
+            status=status,
+            version="v3",
+            secret=secret,
+        )
+        if hmac.compare_digest(stored_seal, expected_v3):
+            return True
+    expected_v2 = compute_lot_seal(
         lot_id=lot_id,
         bid_count=bid_count,
         head_hash=head_hash,
@@ -122,9 +259,10 @@ def verify_lot_seal(
         end_time_iso=end_time_iso,
         leader_user_id=leader_user_id,
         current_bid_cents=current_bid_cents,
+        version="v2",
         secret=secret,
     )
-    return hmac.compare_digest(stored_seal, expected)
+    return hmac.compare_digest(stored_seal, expected_v2)
 
 
 def verify_bid_chain(
@@ -149,6 +287,13 @@ def verify_bid_chain(
             end_time_iso=lot_seal_meta["end_time_iso"],
             leader_user_id=lot_seal_meta.get("leader_user_id"),
             current_bid_cents=lot_seal_meta.get("current_bid_cents"),
+            title=lot_seal_meta.get("title"),
+            artist=lot_seal_meta.get("artist"),
+            image_url=lot_seal_meta.get("image_url"),
+            starting_bid_cents=lot_seal_meta.get("starting_bid_cents"),
+            min_increment_cents=lot_seal_meta.get("min_increment_cents"),
+            start_time_iso=lot_seal_meta.get("start_time_iso"),
+            status=lot_seal_meta.get("status"),
             secret=secret,
         )
         if not lot_seal_valid:
@@ -205,6 +350,13 @@ def verify_bid_chain(
         stored_curr = bid.get("current_hash") or ""
         stored_prev = bid.get("previous_hash") or ""
         stored_sig = bid.get("node_signature") or ""
+        # E-4: o hash do lance passa a usar o nome mascarado ARMAZENADO
+        # (bidder_masked_name). Antes, usava o pseudônimo recomputado a
+        # partir do user_id — adulterar bidder_masked_name no SQL passava
+        # despercebido. Verificação dual: tenta v3 (nome armazenado) e, como
+        # fallback, v2 (pseudônimo recomputado, dos lances antigos).
+        stored_name = bid.get("bidder_masked_name", "")
+        legacy_pseudonym = bid.get("bidder_pseudonym") or stored_name
         pseudonym = bid.get("bidder_pseudonym") or bid.get("bidder_masked_name", "")
 
         if seq != expected_seq:
@@ -225,15 +377,37 @@ def verify_bid_chain(
                 broken_at = seq
                 reason = msg
 
-        recalculated = compute_bid_hash(
+        recalculated_v3 = compute_bid_hash(
             lot_id=bid["lot_id"],
             sequence_number=seq,
-            bidder_masked_name=pseudonym,
+            bidder_masked_name=stored_name,
             amount_cents=bid["amount_cents"],
             created_at_iso=bid["created_at_iso"],
             previous_hash=expected_prev,
             secret=secret,
         )
+        if hmac.compare_digest(stored_curr, recalculated_v3):
+            recalculated = recalculated_v3
+            hash_version = "v3"
+            effective_pseudonym = stored_name
+        else:
+            recalculated_v2 = compute_bid_hash(
+                lot_id=bid["lot_id"],
+                sequence_number=seq,
+                bidder_masked_name=legacy_pseudonym,
+                amount_cents=bid["amount_cents"],
+                created_at_iso=bid["created_at_iso"],
+                previous_hash=expected_prev,
+                secret=secret,
+            )
+            if hmac.compare_digest(stored_curr, recalculated_v2):
+                recalculated = recalculated_v2
+                hash_version = "v2"
+                effective_pseudonym = legacy_pseudonym
+            else:
+                recalculated = recalculated_v3
+                hash_version = "v3"
+                effective_pseudonym = stored_name
 
         hash_matches = hmac.compare_digest(stored_curr, recalculated)
         if not hash_matches:
@@ -249,7 +423,7 @@ def verify_bid_chain(
         expected_sig = compute_node_signature(
             lot_id=bid["lot_id"],
             sequence_number=seq,
-            pseudonym=pseudonym,
+            pseudonym=effective_pseudonym,
             amount_cents=bid["amount_cents"],
             created_at_iso=bid["created_at_iso"],
             previous_hash=expected_prev,
@@ -270,6 +444,7 @@ def verify_bid_chain(
                 "bid_id": bid.get("id"),
                 "bidder_masked_name": pseudonym,
                 "bidder_pseudonym": pseudonym,
+                "hash_version": hash_version,
                 "amount_cents": bid["amount_cents"],
                 "created_at_iso": bid["created_at_iso"],
                 "previous_hash": stored_prev,

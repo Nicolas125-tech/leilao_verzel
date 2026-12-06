@@ -7,6 +7,7 @@ class AuditNodeResponse(BaseModel):
     bid_id: UUID
     bidder_masked_name: str
     bidder_pseudonym: str
+    hash_version: str = "v3"
     amount_cents: int
     created_at_iso: str
     previous_hash: str
