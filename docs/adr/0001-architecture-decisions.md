@@ -51,7 +51,7 @@ Para impedir que alguem com acesso ao banco altere um lance e recalcule hashes l
 2. Cada lance persiste `previous_hash`, `current_hash` (HMAC-SHA256 com prefixo de dominio `bid-hash:v2|`) e `node_signature` (HMAC-SHA256 com prefixo `bid-sig:v2|` cobrindo tambem `current_hash`).
 3. A tabela `lots` persiste `integrity_seal` (HMAC-SHA256 com prefixo `lot-seal:v2|`) cobrindo `lot_id`, `bid_count`, `head_hash`, `auctioneer_id`, `end_time`, `leader_user_id` e `current_bid_cents`.
 4. Na tabela `settlements`, `receipt_signature` (HMAC-SHA256 com prefixo `receipt:v2|`) amarra inclusive `final_bid_hash`.
-5. Toda verificacao usa `hmac.compare_digest` em tempo constante. Lotes legados sao migrados pela revisao Alembic `0003_hmac_audit_seal_and_constraints` (`rechain_and_seal_legacy_data`).
+5. Toda verificacao usa `hmac.compare_digest` em tempo constante. Lotes legados sao migrados pela revisao Alembic `0003_hmac_audit_seal` (`rechain_and_seal_legacy_data`).
 
 ### 6. Privacidade de Licitantes e Restricao de Cadastro Publico
 
