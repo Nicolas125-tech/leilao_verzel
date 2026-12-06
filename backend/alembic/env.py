@@ -1,18 +1,19 @@
 import asyncio
 from logging.config import fileConfig
 
-from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+import app.models.lot
+
+# Import all models so Base.metadata knows about all tables
+import app.models.idempotency
+import app.models.user
+import app.models.wallet  # noqa: F401
+from alembic import context
 from app.core.config import settings
 from app.models.base import Base
-# Import all models so Base.metadata knows about all tables
-import app.models.idempotency  # noqa: F401
-import app.models.user  # noqa: F401
-import app.models.wallet  # noqa: F401
-import app.models.lot  # noqa: F401
 
 config = context.config
 

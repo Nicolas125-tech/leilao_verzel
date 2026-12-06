@@ -1,8 +1,9 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
-from fastapi.testclient import TestClient
+
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocketDisconnect
@@ -48,7 +49,7 @@ async def _create_live_lot(
     min_increment_cents: int = 1000,
     remaining_seconds: int = 3600,
 ) -> dict:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     resp = await client.post(
         "/api/v1/lots",
         headers={"Authorization": f"Bearer {auctioneer_token}"},
@@ -100,62 +101,63 @@ async def test_outbid_notification_emitted_to_previous_leader_via_websocket(
     lot_record.lot_number = 1
     await db_session.commit()
 
-    with TestClient(app) as sync_client:
-        with sync_client.websocket_connect(f"/ws/lots/{lot_id}") as ws_lot, \
-             sync_client.websocket_connect(f"/ws/notifications?token={user_a['access_token']}") as ws_user_a, \
-             sync_client.websocket_connect(f"/ws/notifications?token={user_b['access_token']}") as ws_user_b:
+    with TestClient(app) as sync_client, sync_client.websocket_connect(f"/ws/lots/{lot_id}") as ws_lot, sync_client.websocket_connect(f"/ws/notifications?token={user_a['access_token']}") as ws_user_a, sync_client.websocket_connect(f"/ws/notifications?token={user_b['access_token']}") as ws_user_b:
 
-            bid_a_resp = await client.post(
-                f"/api/v1/lots/{lot_id}/bids",
-                headers={"Authorization": f"Bearer {user_a['access_token']}"},
-                json={"amount_cents": 10000},
-            )
-            assert bid_a_resp.status_code == 201
+        bid_a_resp = await client.post(
+            f"/api/v1/lots/{lot_id}/bids",
+            headers={"Authorization": f"Bearer {user_a['access_token']}"},
+            json={"amount_cents": 10000},
+        )
+        assert bid_a_resp.status_code == 201
 
-            msg_bid_a = ws_lot.receive_json()
-            assert msg_bid_a["event"] == "NEW_BID"
-            assert msg_bid_a["bid"]["amount_cents"] == 10000
-            assert ws_user_a._send_rx.statistics().current_buffer_used == 0
-            assert ws_user_b._send_rx.statistics().current_buffer_used == 0
+        msg_bid_a = ws_lot.receive_json()
+        assert msg_bid_a["event"] == "NEW_BID"
+        assert msg_bid_a["bid"]["amount_cents"] == 10000
+        assert ws_user_a._send_rx.statistics().current_buffer_used == 0
+        assert ws_user_b._send_rx.statistics().current_buffer_used == 0
 
-            bid_b_resp = await client.post(
-                f"/api/v1/lots/{lot_id}/bids",
-                headers={"Authorization": f"Bearer {user_b['access_token']}"},
-                json={"amount_cents": 15000},
-            )
-            assert bid_b_resp.status_code == 201
+        bid_b_resp = await client.post(
+            f"/api/v1/lots/{lot_id}/bids",
+            headers={"Authorization": f"Bearer {user_b['access_token']}"},
+            json={"amount_cents": 15000},
+        )
+        assert bid_b_resp.status_code == 201
 
-            msg_bid_b = ws_lot.receive_json()
-            assert msg_bid_b["event"] == "NEW_BID"
-            assert msg_bid_b["lot_id"] == lot_id
-            assert msg_bid_b["bid"]["amount_cents"] == 15000
+        msg_bid_b = ws_lot.receive_json()
+        assert msg_bid_b["event"] == "NEW_BID"
+        assert msg_bid_b["lot_id"] == lot_id
+        assert msg_bid_b["bid"]["amount_cents"] == 15000
 
-            notification_a = ws_user_a.receive_json()
-            assert notification_a == {
-                "type": "NOTIFICATION",
-                "event": "OUTBID",
-                "lot_id": lot_id,
-                "lot_number": 1,
-                "artwork_title": "Water Lilies",
-                "new_highest_bid_cents": 15000,
-                "message": "Seu lance no Lote 1 (Water Lilies) foi superado por R$ 150,00!",
-                "action_url": f"/lots/{lot_id}",
-            }
+        notification_a = ws_user_a.receive_json()
+        assert notification_a == {
+            "type": "NOTIFICATION",
+            "event": "OUTBID",
+            "lot_id": lot_id,
+            "lot_number": 1,
+            "artwork_title": "Water Lilies",
+            "new_highest_bid_cents": 15000,
+            "message": "Seu lance no Lote 1 (Water Lilies) foi superado por R$ 150,00!",
+            "action_url": f"/lots/{lot_id}",
+        }
 
-            assert ws_user_b._send_rx.statistics().current_buffer_used == 0
+        assert ws_user_b._send_rx.statistics().current_buffer_used == 0
 
 
 @pytest.mark.asyncio
 async def test_notifications_websocket_rejects_unauthenticated_connection():
     with TestClient(app) as sync_client:
-        with pytest.raises(WebSocketDisconnect) as exc_missing:
-            with sync_client.websocket_connect("/ws/notifications"):
-                pass
+        with (
+            pytest.raises(WebSocketDisconnect) as exc_missing,
+            sync_client.websocket_connect("/ws/notifications"),
+        ):
+            pass
         assert exc_missing.value.code == 1008
 
-        with pytest.raises(WebSocketDisconnect) as exc_invalid:
-            with sync_client.websocket_connect("/ws/notifications?token=invalid.token.here"):
-                pass
+        with (
+            pytest.raises(WebSocketDisconnect) as exc_invalid,
+            sync_client.websocket_connect("/ws/notifications?token=invalid.token.here"),
+        ):
+            pass
         assert exc_invalid.value.code == 1008
 
 
@@ -181,20 +183,19 @@ async def test_anti_sniping_broadcasts_lot_extended(
     )
     lot_id = lot["id"]
 
-    with TestClient(app) as sync_client:
-        with sync_client.websocket_connect(f"/ws/lots/{lot_id}") as ws_lot:
-            bid_resp = await client.post(
-                f"/api/v1/lots/{lot_id}/bids",
-                headers={"Authorization": f"Bearer {bidder['access_token']}"},
-                json={"amount_cents": 10000},
-            )
-            assert bid_resp.status_code == 201
+    with TestClient(app) as sync_client, sync_client.websocket_connect(f"/ws/lots/{lot_id}") as ws_lot:
+        bid_resp = await client.post(
+            f"/api/v1/lots/{lot_id}/bids",
+            headers={"Authorization": f"Bearer {bidder['access_token']}"},
+            json={"amount_cents": 10000},
+        )
+        assert bid_resp.status_code == 201
 
-            msg_bid = ws_lot.receive_json()
-            assert msg_bid["event"] == "NEW_BID"
+        msg_bid = ws_lot.receive_json()
+        assert msg_bid["event"] == "NEW_BID"
 
-            msg_ext = ws_lot.receive_json()
-            assert msg_ext["event"] == "LOT_EXTENDED"
-            assert msg_ext["lot_id"] == lot_id
-            assert msg_ext["extension_count"] == 1
-            assert "new_end_time" in msg_ext
+        msg_ext = ws_lot.receive_json()
+        assert msg_ext["event"] == "LOT_EXTENDED"
+        assert msg_ext["lot_id"] == lot_id
+        assert msg_ext["extension_count"] == 1
+        assert "new_end_time" in msg_ext

@@ -1,6 +1,7 @@
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
+
 import httpx
 import pytest
 from sqlalchemy.exc import IntegrityError
@@ -47,7 +48,7 @@ async def _create_open_lot(
     starting_bid_cents: int = 10000,
     min_increment_cents: int = 1000,
 ) -> dict:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     resp = await client.post(
         "/api/v1/lots",
         headers={"Authorization": f"Bearer {auctioneer_token}"},

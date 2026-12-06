@@ -5,19 +5,19 @@ Revises: 0002_add_catalog_cache
 Create Date: 2026-11-21 23:25:00.000000
 
 """
-from typing import Sequence, Union
+from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 from app.core.config import settings
 from app.core.crypto import GENESIS_HASH
 from app.core.migration_helpers import rechain_and_seal_legacy_data
 
 revision: str = "0003_hmac_audit_seal"
-down_revision: Union[str, None] = "0002_add_catalog_cache"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = "0002_add_catalog_cache"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def _column_names(inspector: sa.Inspector, table_name: str) -> set[str]:

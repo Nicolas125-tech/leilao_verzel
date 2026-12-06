@@ -1,0 +1,7 @@
+# Dependências de desenvolvimento (lint, tipos, segurança, cobertura).
+# Não entram no requirements.txt de produção nem na imagem Docker.
+# O CI instala este arquivo no job de lint/segurança.
+ruff>=0.5.0
+mypy>=1.11.0
+pip-audit>=2.7.0
+pytest-cov>=5.0.0

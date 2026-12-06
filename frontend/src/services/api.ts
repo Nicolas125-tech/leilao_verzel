@@ -49,6 +49,7 @@ export function setStoredToken(token: string | null): void {
       localStorage.removeItem(TOKEN_STORAGE_KEY);
     }
   } catch {
+    // Armazenamento indisponível: o token vale só nesta sessão.
   }
 }
 
@@ -129,6 +130,7 @@ async function apiRequest<T>(
           errorDetail = errBody.detail.map((d: { msg?: string }) => d.msg).join("; ");
         }
       } catch {
+        // Corpo de erro fora do formato esperado: mantém a mensagem padrão.
       }
       throw new Error(errorDetail);
     }

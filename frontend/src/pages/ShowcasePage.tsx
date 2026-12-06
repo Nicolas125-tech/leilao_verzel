@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import { ArtworkFrame } from "../components/ArtworkFrame.tsx";
 import { CountdownBadge } from "../components/CountdownBadge.tsx";
 import { UserDisputesSection } from "../components/dashboard/UserDisputesSection.tsx";
-import { VerzelEmblem } from "../components/VerzelEmblem.tsx";
 import { useAuth } from "../context/AuthContext.tsx";
 import { lotsApi } from "../services/api.ts";
 import type { Lot, LotStatus } from "../types/api.ts";
