@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import type { DisputeItem, MyDisputesResponse } from "../types/api.ts";
+import type { MyDisputesResponse } from "../types/api.ts";
 import { formatBrlCents } from "../utils/formatters.ts";
 
 describe("Painel de Disputas do Licitante", () => {

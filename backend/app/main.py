@@ -1,7 +1,7 @@
 import asyncio
-from contextlib import asynccontextmanager
 import logging
 import time
+from contextlib import asynccontextmanager, suppress
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Request, Response, WebSocket, WebSocketDisconnect
@@ -12,12 +12,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine, get_db
+from app.models import (
+    lot,  # noqa: F401
+    user,  # noqa: F401
+    wallet,  # noqa: F401
+)
 from app.models.base import Base, utc_now
-import app.models.lot  # noqa: F401
-import app.models.user  # noqa: F401
-import app.models.wallet  # noqa: F401
 from app.services.settlement import settle_expired_lots
-from app.services.websocket import router as ws_router, ws_manager
+from app.services.websocket import router as ws_router
+from app.services.websocket import ws_manager
 
 logger = logging.getLogger("verzel.auction.api")
 
@@ -54,10 +57,8 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         worker_task.cancel()
-        try:
+        with suppress(asyncio.CancelledError):
             await worker_task
-        except asyncio.CancelledError:
-            pass
         logger.info("Encerrando serviços da Casa de Leilões Verzel")
 
 

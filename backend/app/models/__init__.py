@@ -5,13 +5,13 @@ from app.models.wallet import Wallet, WalletTransaction
 
 __all__ = [
     "Base",
+    "Bid",
+    "CatalogCache",
+    "Lot",
     "TimestampMixin",
-    "utc_now",
     "User",
     "Wallet",
     "WalletTransaction",
-    "Lot",
-    "Bid",
     "WinningCertificate",
-    "CatalogCache",
+    "utc_now",
 ]

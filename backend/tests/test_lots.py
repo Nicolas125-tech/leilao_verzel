@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,7 +30,7 @@ def _sample_lot_payload(
     starting_bid_cents: int = 150000,
     min_increment_cents: int = 10000,
 ) -> dict:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return {
         "external_artwork_id": "27992",
         "title": title,

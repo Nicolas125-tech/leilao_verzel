@@ -80,6 +80,7 @@ function playDiscreetChime(): void {
       void ctx.close().catch(() => {});
     }, 650);
   } catch {
+    // Fechar um contexto de áudio já encerrado não é erro: ignora.
   }
 }
 
@@ -139,6 +140,8 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         localStorage.setItem(storageKey, JSON.stringify(items.slice(0, 50)));
       } catch {
+        // Armazenamento indisponível (modo privado/quota): notificações
+        // seguem só em memória nesta sessão.
       }
     },
     [storageKey],
@@ -185,6 +188,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         localStorage.setItem("verzel_audio_notifications", String(next));
       } catch {
+        // Armazenamento indisponível: a preferência vale só nesta sessão.
       }
       return next;
     });
@@ -288,6 +292,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
             });
           }
         } catch {
+          // Payload de notificação malformado: descarta sem derrubar o WS.
         }
       };
 

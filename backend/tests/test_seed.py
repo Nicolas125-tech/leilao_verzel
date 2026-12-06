@@ -1,5 +1,6 @@
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
+
 import httpx
 import pytest
 from sqlalchemy import func, select, update
@@ -39,13 +40,15 @@ async def test_seed_populates_all_lifecycle_states(db_session: AsyncSession):
     lots = list(lots_res.scalars().all())
     assert len(lots) >= 5
 
-    scheduled_lots = [l for l in lots if l.status == "SCHEDULED"]
-    live_no_bids = [l for l in lots if l.status == "LIVE" and l.bid_count == 0]
-    live_with_bids = [l for l in lots if l.status == "LIVE" and l.bid_count >= 2]
+    scheduled_lots = [lot for lot in lots if lot.status == "SCHEDULED"]
+    live_no_bids = [lot for lot in lots if lot.status == "LIVE" and lot.bid_count == 0]
+    live_with_bids = [lot for lot in lots if lot.status == "LIVE" and lot.bid_count >= 2]
     settled_lots = [
-        l for l in lots if l.status in ("ENDED", "SETTLED") and l.settled_at is not None and l.certificate is not None
+        lot
+        for lot in lots
+        if lot.status in ("ENDED", "SETTLED") and lot.settled_at is not None and lot.certificate is not None
     ]
-    cancelled_lots = [l for l in lots if l.status == "CANCELLED" and l.cancelled_at is not None]
+    cancelled_lots = [lot for lot in lots if lot.status == "CANCELLED" and lot.cancelled_at is not None]
 
     assert len(scheduled_lots) >= 1
     assert len(live_no_bids) >= 1

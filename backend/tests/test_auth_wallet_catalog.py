@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
 import httpx
 import pytest
 from sqlalchemy import select
@@ -307,7 +308,7 @@ async def test_public_lot_routes_do_not_expose_user_ids_and_return_own_flags(
         )
         assert dep.status_code == 200
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     lot_resp = await client.post(
         "/api/v1/lots",
         headers={"Authorization": f"Bearer {auctioneer['access_token']}"},

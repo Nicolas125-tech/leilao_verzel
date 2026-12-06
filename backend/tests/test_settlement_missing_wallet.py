@@ -7,7 +7,7 @@ fazia ``if leader_wallet:`` e cancelava sem estornar. Estes testes cobrem
 carteira ausente nos dois caminhos.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import httpx
@@ -54,7 +54,7 @@ async def _create_live_lot(
     auctioneer_token: str,
     title: str = "Water Lilies",
 ) -> dict:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     resp = await client.post(
         "/api/v1/lots",
         headers={"Authorization": f"Bearer {auctioneer_token}"},
@@ -90,7 +90,7 @@ async def _place_bid(
 async def _expire_lot_in_db(db_session: AsyncSession, lot_id: str) -> None:
     res = await db_session.execute(select(Lot).where(Lot.id == UUID(lot_id)))
     lot_obj = res.scalar_one()
-    lot_obj.end_time = datetime.now(timezone.utc) - timedelta(seconds=10)
+    lot_obj.end_time = datetime.now(UTC) - timedelta(seconds=10)
     lot_obj.integrity_seal = build_lot_seal(lot_obj)
     await db_session.commit()
 

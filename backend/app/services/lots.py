@@ -1,8 +1,9 @@
 import copy
-from datetime import datetime, timezone
 import logging
 import uuid
+from datetime import UTC, datetime
 from uuid import UUID
+
 from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,8 +31,8 @@ logger = logging.getLogger("verzel.auction.catalog")
 
 def ensure_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def resolve_lot_status(lot: Lot, now: datetime | None = None) -> str:
@@ -40,7 +41,7 @@ def resolve_lot_status(lot: Lot, now: datetime | None = None) -> str:
     if lot.status == "ENDED":
         return "ENDED"
 
-    now_utc = ensure_utc(now or datetime.now(timezone.utc))
+    now_utc = ensure_utc(now or datetime.now(UTC))
     start_utc = ensure_utc(lot.start_time)
     end_utc = ensure_utc(lot.end_time)
 
@@ -52,7 +53,7 @@ def resolve_lot_status(lot: Lot, now: datetime | None = None) -> str:
 
 
 async def sync_lot_temporal_state(db: AsyncSession, lot: Lot) -> Lot:
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     resolved = resolve_lot_status(lot, now_utc)
     if resolved == "ENDED" and (lot.status != "ENDED" or lot.settled_at is None):
         try:
@@ -94,7 +95,7 @@ async def create_lot(
     auctioneer: User,
     payload: LotCreateRequest,
 ) -> Lot:
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     next_number = await get_next_lot_number(db)
 
     if now_utc >= payload.end_time:
@@ -218,7 +219,7 @@ async def cancel_lot(db: AsyncSession, auctioneer: User, lot_id: UUID) -> Lot:
             detail="Integridade criptográfica do lote comprometida; cancelamento bloqueado.",
         )
 
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     resolved = resolve_lot_status(lot, now_utc)
     if resolved in ("ENDED", "CANCELLED"):
         if resolved == "ENDED" and lot.status != "ENDED":
@@ -305,7 +306,7 @@ async def get_my_disputes(db: AsyncSession, bidder: User) -> MyDisputesResponse:
     result = await db.execute(stmt)
     rows = result.all()
 
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     in_dispute_count = 0
     won_count = 0
     lost_count = 0

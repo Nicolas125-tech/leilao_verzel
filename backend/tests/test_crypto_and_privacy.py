@@ -1,6 +1,7 @@
-from datetime import datetime, timezone
 import hashlib
 import uuid
+from datetime import UTC, datetime
+
 import pytest
 from pydantic import ValidationError
 
@@ -106,9 +107,9 @@ def test_crypto_empty_bids_validation():
 
 def test_crypto_valid_chain_bids():
     lot_id = uuid.uuid4()
-    t1 = format_utc_iso(datetime.now(timezone.utc))
-    t2 = format_utc_iso(datetime.now(timezone.utc))
-    t3 = format_utc_iso(datetime.now(timezone.utc))
+    t1 = format_utc_iso(datetime.now(UTC))
+    t2 = format_utc_iso(datetime.now(UTC))
+    t3 = format_utc_iso(datetime.now(UTC))
 
     b1 = _make_signed_bid(lot_id, 1, "LICITANTE-AAAA111111", 100000, t1, GENESIS_HASH)
     b2 = _make_signed_bid(lot_id, 2, "LICITANTE-BBBB222222", 120000, t2, b1["current_hash"])
@@ -124,7 +125,7 @@ def test_crypto_valid_chain_bids():
 
 def test_crypto_rejects_unkeyed_sha256_or_missing_signature():
     lot_id = uuid.uuid4()
-    t1 = format_utc_iso(datetime.now(timezone.utc))
+    t1 = format_utc_iso(datetime.now(UTC))
     payload = canonical_bid_payload(lot_id, 1, "LICITANTE-AAAA111111", 100000, t1, GENESIS_HASH)
     unkeyed_hash = hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
@@ -148,7 +149,7 @@ def test_crypto_rejects_unkeyed_sha256_or_missing_signature():
 
 def test_crypto_tampering_detection_sql_update():
     lot_id = uuid.uuid4()
-    t1 = format_utc_iso(datetime.now(timezone.utc))
+    t1 = format_utc_iso(datetime.now(UTC))
     b1 = _make_signed_bid(lot_id, 1, "LICITANTE-AAAA111111", 100000, t1, GENESIS_HASH)
     original_hash = b1["current_hash"]
     b1["amount_cents"] = 999999
@@ -162,9 +163,9 @@ def test_crypto_tampering_detection_sql_update():
 
 def test_crypto_deletion_middle_bid():
     lot_id = uuid.uuid4()
-    t1 = format_utc_iso(datetime.now(timezone.utc))
-    t2 = format_utc_iso(datetime.now(timezone.utc))
-    t3 = format_utc_iso(datetime.now(timezone.utc))
+    t1 = format_utc_iso(datetime.now(UTC))
+    t2 = format_utc_iso(datetime.now(UTC))
+    t3 = format_utc_iso(datetime.now(UTC))
 
     b1 = _make_signed_bid(lot_id, 1, "LIC-1", 100, t1, GENESIS_HASH)
     b2 = _make_signed_bid(lot_id, 2, "LIC-2", 200, t2, b1["current_hash"])
@@ -179,8 +180,8 @@ def test_crypto_deletion_middle_bid():
 
 def test_crypto_deletion_last_bid():
     lot_id = uuid.uuid4()
-    t1 = format_utc_iso(datetime.now(timezone.utc))
-    t2 = format_utc_iso(datetime.now(timezone.utc))
+    t1 = format_utc_iso(datetime.now(UTC))
+    t2 = format_utc_iso(datetime.now(UTC))
 
     b1 = _make_signed_bid(lot_id, 1, "LIC-1", 100, t1, GENESIS_HASH)
     b2 = _make_signed_bid(lot_id, 2, "LIC-2", 200, t2, b1["current_hash"])
@@ -196,8 +197,8 @@ def test_crypto_lot_seal_and_tamper_detection():
     lot_id = uuid.uuid4()
     auctioneer_id = uuid.uuid4()
     leader_id = uuid.uuid4()
-    end_iso = format_utc_iso(datetime.now(timezone.utc))
-    t1 = format_utc_iso(datetime.now(timezone.utc))
+    end_iso = format_utc_iso(datetime.now(UTC))
+    t1 = format_utc_iso(datetime.now(UTC))
 
     b1 = _make_signed_bid(lot_id, 1, "LICITANTE-1111", 150000, t1, GENESIS_HASH)
     b1["user_id"] = leader_id
@@ -246,7 +247,7 @@ def test_crypto_receipt_signature():
     winner = "LIC-48F9 (N***s B.)"
     amount = 500000
     final_bid_hash = "a" * 64
-    now_iso = format_utc_iso(datetime.now(timezone.utc))
+    now_iso = format_utc_iso(datetime.now(UTC))
 
     sig = generate_receipt_signature(receipt_code, lot_id, winner, amount, final_bid_hash, now_iso)
     assert len(sig) == 64

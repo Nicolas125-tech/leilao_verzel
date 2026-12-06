@@ -1,7 +1,8 @@
-from datetime import datetime, timedelta, timezone
 import hashlib
 import re
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
+
 import httpx
 import pytest
 from sqlalchemy import select, text
@@ -9,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.crypto import (
-    GENESIS_HASH,
     canonical_bid_payload,
     format_utc_iso,
     generate_bidder_pseudonym,
@@ -20,7 +20,6 @@ from app.services.audit import LotIntegrityError, build_lot_seal
 from app.services.settlement import settle_expired_lots, settle_lot
 from tests.conftest import create_auctioneer
 from tests.test_audit import _create_live_lot, _register_and_fund
-
 
 PSEUDONYM_PATTERN = re.compile(r"^LICITANTE-[0-9A-F]{6,10}$")
 
@@ -236,14 +235,14 @@ async def test_tampering_auctioneer_or_end_time_blocks_bidding_cancel_and_settle
     )
     assert valid_bid.status_code == 201
     valid_lot_obj = (await db_session.execute(select(Lot).where(Lot.id == UUID(valid_lot["id"])))).scalar_one()
-    valid_lot_obj.end_time = datetime.now(timezone.utc) - timedelta(seconds=10)
+    valid_lot_obj.end_time = datetime.now(UTC) - timedelta(seconds=10)
     valid_lot_obj.integrity_seal = build_lot_seal(valid_lot_obj)
 
     # Tamper auctioneer_id on seeded lot directly in DB
     attacker = await _register_and_fund(client, "Atacante", "atacante@verzel.com.br", "BIDDER")
     tampered_lot = (await db_session.execute(select(Lot).where(Lot.id == lot_id))).scalar_one()
     tampered_lot.auctioneer_id = UUID(attacker["user"]["id"])
-    tampered_lot.end_time = datetime.now(timezone.utc) - timedelta(seconds=10)
+    tampered_lot.end_time = datetime.now(UTC) - timedelta(seconds=10)
     await db_session.commit()
 
     # Audit exposes broken seal

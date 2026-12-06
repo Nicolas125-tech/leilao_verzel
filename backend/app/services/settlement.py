@@ -1,6 +1,7 @@
 import logging
 import uuid
 from uuid import UUID
+
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -289,7 +290,7 @@ async def get_bidder_bids_and_wins(
         return BidderBidsAndWinsResponse(participated_lots=[], won_lots=[])
 
     lots_res = await db.execute(select(Lot).where(Lot.id.in_(ordered_lot_ids)))
-    lots_by_id = {l.id: l for l in lots_res.scalars().all()}
+    lots_by_id = {lot.id: lot for lot in lots_res.scalars().all()}
 
     participated_lots: list[ParticipatedLotItem] = []
     for lid in ordered_lot_ids:
@@ -324,7 +325,7 @@ async def get_bidder_bids_and_wins(
         .order_by(Lot.settled_at.desc())
     )
     won_lots_raw = list(won_lots_res.scalars().all())
-    won_lots = [serialize_lot(l, bidder.id) for l in won_lots_raw]
+    won_lots = [serialize_lot(lot, bidder.id) for lot in won_lots_raw]
 
     return BidderBidsAndWinsResponse(
         participated_lots=participated_lots,
@@ -346,21 +347,21 @@ async def get_auctioneer_dashboard(
     lots = list(lots_res.scalars().all())
 
     synced_lots: list[Lot] = []
-    for l in lots:
-        synced_lots.append(await sync_lot_temporal_state(db, l))
+    for lot in lots:
+        synced_lots.append(await sync_lot_temporal_state(db, lot))
 
     total_revenue_cents = 0
     settled_with_winner_count = 0
     active_lots_count = 0
 
-    for l in synced_lots:
-        if l.status == "LIVE":
+    for lot in synced_lots:
+        if lot.status == "LIVE":
             active_lots_count += 1
-        elif l.status == "ENDED" and l.leader_user_id is not None and l.current_bid_cents is not None:
+        elif lot.status == "ENDED" and lot.leader_user_id is not None and lot.current_bid_cents is not None:
             settled_with_winner_count += 1
-            total_revenue_cents += l.current_bid_cents
+            total_revenue_cents += lot.current_bid_cents
 
-    lot_responses = [serialize_lot(l, auctioneer.id) for l in synced_lots]
+    lot_responses = [serialize_lot(lot, auctioneer.id) for lot in synced_lots]
 
     return AuctioneerDashboardResponse(
         total_revenue_cents=total_revenue_cents,
