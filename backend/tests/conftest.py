@@ -13,6 +13,12 @@ backend_dir = Path(__file__).resolve().parent.parent
 if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 
+# A aplicação não tem nenhum default de segredo, então a suíte define
+# chaves próprias (exclusivas dos testes, nunca usadas fora deles) antes de
+# importar a app. O CI pode sobrescrevê-las via ambiente.
+os.environ.setdefault("JWT_SECRET_KEY", "test-only-jwt-secret-key-for-pytest-suite")
+os.environ.setdefault("HMAC_SECRET_KEY", "test-only-hmac-secret-key-for-pytest-suite")
+
 import app.models.lot  # noqa: E402, F401
 import app.models.user  # noqa: E402, F401
 import app.models.wallet  # noqa: E402, F401
