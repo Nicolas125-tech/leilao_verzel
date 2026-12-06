@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { Bid } from "../../types/api.ts";
 import { formatBrlCents } from "../../utils/formatters.ts";
 
@@ -6,7 +6,34 @@ interface BidHistoryFeedProps {
   bids: Bid[];
 }
 
+// Tempo que o lance mais recente fica destacado após chegar.
+const HIGHLIGHT_MS = 2500;
+
 export const BidHistoryFeed: React.FC<BidHistoryFeedProps> = ({ bids }) => {
+  const listRef = useRef<HTMLUListElement>(null);
+  // `bids` vem ordenado do mais recente para o mais antigo (ver
+  // useLotWebSocket): o primeiro item é sempre o lance mais novo.
+  const newestId = bids[0]?.id;
+  const [highlightedId, setHighlightedId] = useState<string | undefined>(
+    newestId,
+  );
+
+  // Novo lance: rola a lista para o topo (onde está o mais recente) e o
+  // destaca por alguns segundos. O destaque some sozinho; sem ele o leitor
+  // de tela não saberia que algo mudou — a lista é uma live region.
+  useEffect(() => {
+    if (!newestId) return;
+    setHighlightedId(newestId);
+    if (listRef.current) {
+      listRef.current.scrollTop = 0;
+    }
+    const timer = window.setTimeout(() => {
+      setHighlightedId((current) =>
+        current === newestId ? undefined : current,
+      );
+    }, HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [newestId]);
   return (
     <div className="rounded-sm border border-paper-border dark:border-charcoal-border bg-paper-surface dark:bg-charcoal-surface">
       <div className="flex items-center justify-between border-b border-paper-border dark:border-charcoal-border px-5 py-3.5">
@@ -23,9 +50,20 @@ export const BidHistoryFeed: React.FC<BidHistoryFeedProps> = ({ bids }) => {
           Nenhum lance enviado até o momento.
         </div>
       ) : (
-        <ul className="divide-y divide-paper-border dark:divide-charcoal-border max-h-[380px] overflow-y-auto">
+        <ul
+          ref={listRef}
+          role="log"
+          aria-live="polite"
+          aria-label="Histórico de lances"
+          className="divide-y divide-paper-border dark:divide-charcoal-border max-h-[380px] overflow-y-auto"
+        >
           {bids.map((bid) => (
-            <li key={bid.id} className="px-5 py-3.5">
+            <li
+              key={bid.id}
+              className={`px-5 py-3.5 transition-colors ${
+                bid.id === highlightedId ? "bg-gold/15" : ""
+              }`}
+            >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="rounded-sm border border-paper-border dark:border-charcoal-border bg-paper-bg dark:bg-charcoal-bg px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums">
