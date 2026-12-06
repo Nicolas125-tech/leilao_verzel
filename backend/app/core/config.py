@@ -20,6 +20,13 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str
     HMAC_SECRET_KEY: str
 
+    # Seed de demonstração: desativado por padrão. Só cria as contas/lotes
+    # demo quando SEED_DEMO=true e ENVIRONMENT != "production". A senha das
+    # contas demo vem de SEED_DEMO_PASSWORD (sem default): sem ela, o seed
+    # falha em vez de usar uma senha conhecida/publicada.
+    SEED_DEMO: bool = False
+    SEED_DEMO_PASSWORD: str = ""
+
     POSTGRES_USER: str = "postgres"
     POSTGRES_PASSWORD: str = "postgres"
     POSTGRES_DB: str = "leilao_verzel"
