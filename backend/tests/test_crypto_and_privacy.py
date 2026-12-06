@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import hashlib
 import uuid
 import pytest
+from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.core.crypto import (
@@ -255,25 +256,30 @@ def test_crypto_receipt_signature():
     assert verify_receipt_signature(sig, "ARP-2026-000000", lot_id, winner, amount, final_bid_hash, now_iso) is False
 
 
-def test_production_secret_validation_fail_fast():
-    dev_settings = Settings(ENVIRONMENT="development")
-    dev_settings.validate_production_secrets()
+def test_settings_requires_secrets_from_environment(monkeypatch):
+    """Sem JWT/HMAC no ambiente, Settings() falha no boot com erro claro."""
+    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+    monkeypatch.delenv("HMAC_SECRET_KEY", raising=False)
+    with pytest.raises(ValidationError):
+        Settings()
 
-    prod_default = Settings(ENVIRONMENT="production")
-    with pytest.raises(RuntimeError):
-        prod_default.validate_production_secrets()
 
-    prod_short_hmac = Settings(
-        ENVIRONMENT="production",
-        JWT_SECRET_KEY="prod_jwt_key_with_sufficient_entropy_2026",
-        HMAC_SECRET_KEY="too_short",
-    )
-    with pytest.raises(RuntimeError):
-        prod_short_hmac.validate_production_secrets()
+def test_settings_rejects_short_secrets(monkeypatch):
+    """JWT e HMAC com menos de 32 caracteres são rejeitados em qualquer ambiente."""
+    monkeypatch.setenv("JWT_SECRET_KEY", "curta-demais")
+    monkeypatch.setenv("HMAC_SECRET_KEY", "chave-hmac-longa-o-suficiente-para-testes-2026")
+    with pytest.raises(ValidationError):
+        Settings()
 
-    prod_valid = Settings(
-        ENVIRONMENT="production",
-        JWT_SECRET_KEY="prod_jwt_key_with_sufficient_entropy_2026",
-        HMAC_SECRET_KEY="prod_hmac_key_with_more_than_32_characters_2026",
-    )
-    prod_valid.validate_production_secrets()
+    monkeypatch.setenv("JWT_SECRET_KEY", "chave-jwt-longa-o-suficiente-para-testes-2026")
+    monkeypatch.setenv("HMAC_SECRET_KEY", "curta")
+    with pytest.raises(ValidationError):
+        Settings()
+
+
+def test_settings_accepts_long_secrets_in_any_environment(monkeypatch):
+    """Com chaves >= 32 caracteres, o boot funciona em development e production."""
+    monkeypatch.setenv("JWT_SECRET_KEY", "chave-jwt-longa-o-suficiente-para-testes-2026")
+    monkeypatch.setenv("HMAC_SECRET_KEY", "chave-hmac-longa-o-suficiente-para-testes-2026")
+    assert Settings(ENVIRONMENT="development").ENVIRONMENT == "development"
+    assert Settings(ENVIRONMENT="production").ENVIRONMENT == "production"

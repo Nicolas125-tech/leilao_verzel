@@ -40,7 +40,9 @@ async def settlement_background_worker(interval_seconds: int = 15):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    settings.validate_production_secrets()
+    # As chaves JWT/HMAC já são validadas na criação de `settings` (import
+    # de app.core.config): sem elas, ou com menos de 32 caracteres, o boot
+    # falha antes mesmo de chegar aqui.
     logger.info("Iniciando motor de pregão Verzel no ambiente: %s", settings.ENVIRONMENT)
     try:
         async with engine.begin() as conn:
