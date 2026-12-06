@@ -12,13 +12,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine, get_db
+from app.core.migrations import assert_schema_at_alembic_head
 from app.models import (
     idempotency,  # noqa: F401
     lot,  # noqa: F401
     user,  # noqa: F401
     wallet,  # noqa: F401
 )
-from app.models.base import Base, utc_now
+from app.models.base import utc_now
 from app.services.settlement import settle_expired_lots
 from app.services.websocket import router as ws_router
 from app.services.websocket import ws_manager
@@ -48,11 +49,13 @@ async def lifespan(app: FastAPI):
     # de app.core.config): sem elas, ou com menos de 32 caracteres, o boot
     # falha antes mesmo de chegar aqui.
     logger.info("Iniciando motor de pregão Verzel no ambiente: %s", settings.ENVIRONMENT)
-    try:
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-    except Exception as exc:
-        logger.warning("Aviso ao sincronizar tabelas no startup: %s", exc)
+    # O schema é controlado só pelo Alembic: o `alembic upgrade head` roda
+    # antes do uvicorn (CMD do backend/Dockerfile). Sem create_all aqui:
+    # se o banco não estiver na revisão head, o boot falha com erro claro
+    # em vez de criar tabelas por fora das migrações e mascarar uma
+    # migração ausente ou fora de ordem (E-10).
+    async with engine.begin() as conn:
+        await conn.run_sync(assert_schema_at_alembic_head)
     worker_task = asyncio.create_task(settlement_background_worker(interval_seconds=15))
     try:
         yield

@@ -19,6 +19,7 @@ from app.core.crypto import (
     generate_receipt_signature,
 )
 from app.core.database import AsyncSessionLocal, engine
+from app.core.migrations import stamp_schema_at_alembic_head
 from app.core.privacy import generate_public_code, mask_name
 from app.core.security import hash_password
 from app.models.base import Base, utc_now
@@ -494,6 +495,11 @@ async def _main() -> None:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
             await conn.run_sync(Base.metadata.create_all)
+            # O reset recria as tabelas a partir dos modelos (atalho manual
+            # de desenvolvimento). Registra o head do Alembic para o banco
+            # resetado não ficar sem revisão — ou com uma antiga — e o
+            # próximo boot passar na verificação do lifespan (E-10).
+            await conn.run_sync(stamp_schema_at_alembic_head)
     async with AsyncSessionLocal() as session:
         await run_seed(session)
 
