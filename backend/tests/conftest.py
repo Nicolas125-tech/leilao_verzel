@@ -15,9 +15,24 @@ if str(backend_dir) not in sys.path:
 
 # A aplicação não tem nenhum default de segredo, então a suíte define
 # chaves próprias (exclusivas dos testes, nunca usadas fora deles) antes de
-# importar a app. O CI pode sobrescrevê-las via ambiente.
-os.environ.setdefault("JWT_SECRET_KEY", "test-only-jwt-secret-key-for-pytest-suite")
-os.environ.setdefault("HMAC_SECRET_KEY", "test-only-hmac-secret-key-for-pytest-suite")
+# importar a app, SOBRESCREVENDO qualquer valor vindo do ambiente. O CI
+# define JWT_SECRET_KEY com 27 caracteres ("ci_secret_jwt_key_test_2026"),
+# abaixo do mínimo de 32 exigido pelo validador (E-1): com setdefault, esse
+# valor curto vencia e a suíte inteira falhava na importação com
+# ValidationError, derrubando o job Backend Tests. Forçar os valores aqui
+# mantém a suíte independente do ambiente; os testes do validador continuam
+# cobrindo os casos curto/ausente via monkeypatch.
+os.environ["JWT_SECRET_KEY"] = "test-only-jwt-secret-key-for-pytest-suite"
+os.environ["HMAC_SECRET_KEY"] = "test-only-hmac-secret-key-for-pytest-suite"
+
+# Isola a suíte do NO_PROXY do ambiente: o httpx lê NO_PROXY ao construir
+# clientes e não consegue parsear os literais IPv6 que alguns ambientes
+# colocam lá ("[::1]", "[fd8b:...]"), falhando com httpx.InvalidURL
+# ("Invalid port: ':1]'") nos testes que fazem fetch externo real
+# (test_catalog_public_access e os 3 testes de seed sem mock). Sem NO_PROXY,
+# o fetch usa o proxy do ambiente (se houver) ou vai direto.
+os.environ.pop("NO_PROXY", None)
+os.environ.pop("no_proxy", None)
 
 import app.models.lot  # noqa: E402, F401
 import app.models.user  # noqa: E402, F401
