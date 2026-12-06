@@ -22,7 +22,7 @@ from app.services.audit import (
     build_lot_seal,
     verify_lot_integrity,
 )
-from app.services.settlement import settle_lot
+from app.services.settlement import MissingWalletError, settle_lot
 from app.services.websocket import ws_manager
 
 logger = logging.getLogger("verzel.auction.catalog")
@@ -63,6 +63,16 @@ async def sync_lot_temporal_state(db: AsyncSession, lot: Lot) -> Lot:
                 lot.lot_number,
                 lot.id,
                 "; ".join(exc.anomalies),
+            )
+            return lot
+        except MissingWalletError as exc:
+            # E-3: sem a carteira do vencedor ou do leiloeiro, a liquidação
+            # falha sem mover dinheiro; o lote segue LIVE para nova tentativa
+            # quando a carteira existir.
+            logger.critical(
+                "Bloqueio de liquidação do Lote %s por carteira ausente: %s",
+                exc.lot_id,
+                exc,
             )
             return lot
 
@@ -226,28 +236,39 @@ async def cancel_lot(db: AsyncSession, auctioneer: User, lot_id: UUID) -> Lot:
             select(Wallet).where(Wallet.user_id == lot.leader_user_id).with_for_update()
         )
         leader_wallet = wallet_res.scalar_one_or_none()
-        if leader_wallet:
-            refund_amount = lot.current_bid_cents
-            leader_wallet.committed_balance_cents = max(
-                0, leader_wallet.committed_balance_cents - refund_amount
+        if leader_wallet is None:
+            # E-3: sem a carteira do líder, o estorno sumiria e o saldo
+            # comprometido ficaria travado para sempre. O cancelamento falha
+            # com rollback, sem alterar nada.
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Carteira do licitante líder não encontrada; "
+                    "cancelamento bloqueado para não perder o estorno."
+                ),
             )
-            refund_tx = WalletTransaction(
-                wallet_id=leader_wallet.id,
-                user_id=lot.leader_user_id,
-                lot_id=lot.id,
-                type="CANCEL_REFUND",
-                amount_cents=refund_amount,
-                balance_after_cents=leader_wallet.total_balance_cents,
-                committed_after_cents=leader_wallet.committed_balance_cents,
-                description=f"Estorno automático por cancelamento do Lote #{lot.lot_number}",
-            )
-            db.add(refund_tx)
-            logger.info(
-                "Lote #%s: caução de R$ %.2f estornada para o licitante líder %s por cancelamento do pregão",
-                lot.lot_number,
-                refund_amount / 100,
-                lot.leader_masked_name,
-            )
+        refund_amount = lot.current_bid_cents
+        leader_wallet.committed_balance_cents = max(
+            0, leader_wallet.committed_balance_cents - refund_amount
+        )
+        refund_tx = WalletTransaction(
+            wallet_id=leader_wallet.id,
+            user_id=lot.leader_user_id,
+            lot_id=lot.id,
+            type="CANCEL_REFUND",
+            amount_cents=refund_amount,
+            balance_after_cents=leader_wallet.total_balance_cents,
+            committed_after_cents=leader_wallet.committed_balance_cents,
+            description=f"Estorno automático por cancelamento do Lote #{lot.lot_number}",
+        )
+        db.add(refund_tx)
+        logger.info(
+            "Lote #%s: caução de R$ %.2f estornada para o licitante líder %s por cancelamento do pregão",
+            lot.lot_number,
+            refund_amount / 100,
+            lot.leader_masked_name,
+        )
 
     lot.status = "CANCELLED"
     lot.cancelled_at = now_utc
