@@ -9,6 +9,10 @@ import { useWallet } from "../context/WalletContext.tsx";
 import { useAuctionAudio } from "../hooks/useAuctionAudio.ts";
 import { useLotWebSocket } from "../hooks/useLotWebSocket.ts";
 import { lotsApi } from "../services/api.ts";
+import {
+  nextBidInputValue,
+  validateBidAmount,
+} from "../utils/bidValidation.ts";
 import { formatBrlCents } from "../utils/formatters.ts";
 
 export const LiveAuctionPage: React.FC = () => {
@@ -29,6 +33,12 @@ export const LiveAuctionPage: React.FC = () => {
 
   const prevBidCountRef = useRef<number | null>(null);
   const prevStatusRef = useRef<string | null>(null);
+  // F-1: o input vive no BidControlPanel, mas o valor é controlado aqui.
+  // Guardamos o valor atual e o mínimo anterior em refs para que o efeito
+  // abaixo só rode quando o mínimo muda — nunca a cada tecla digitada.
+  const customBidInputRef = useRef(customBidInput);
+  customBidInputRef.current = customBidInput;
+  const prevMinRequiredCentsRef = useRef<number>(0);
 
   const minRequiredCents = lotData
     ? lotData.current_bid_cents !== null
@@ -36,10 +46,20 @@ export const LiveAuctionPage: React.FC = () => {
       : lotData.starting_bid_cents
     : 0;
 
+  // F-1: o mínimo muda a cada lance de terceiros via WS. Antes, o input era
+  // sobrescrito sempre — apagando o valor que o usuário estava digitando.
+  // Agora só preenchemos na primeira carga ou quando o campo ainda contém
+  // o mínimo anterior (ou seja, o usuário não digitou nada diferente).
   useEffect(() => {
-    if (minRequiredCents > 0) {
-      setCustomBidInput((minRequiredCents / 100).toFixed(2).replace(".", ","));
+    const nextValue = nextBidInputValue(
+      customBidInputRef.current,
+      prevMinRequiredCentsRef.current,
+      minRequiredCents,
+    );
+    if (nextValue !== null) {
+      setCustomBidInput(nextValue);
     }
+    prevMinRequiredCentsRef.current = minRequiredCents;
   }, [minRequiredCents]);
 
   useEffect(() => {
@@ -106,11 +126,20 @@ export const LiveAuctionPage: React.FC = () => {
     if (!id) return;
     setBidFeedback(null);
 
-    if (amountCents <= 0) {
-      setBidFeedback({
-        type: "error",
-        message: "Informe um valor de lance válido acima de R$ 0,00.",
-      });
+    // F-2: valida localmente (mínimo, saldo, status, valor inválido) antes
+    // de qualquer chamada à API — o erro aparece na hora, junto ao campo,
+    // em vez de só depois do round-trip com a mensagem genérica do servidor.
+    // Também cobre os botões rápidos, que passam por aqui.
+    const validationError = validateBidAmount({
+      amountCents,
+      minRequiredCents,
+      availableBalanceCents: wallet
+        ? wallet.available_balance_cents
+        : null,
+      lotStatus: lotData.status,
+    });
+    if (validationError) {
+      setBidFeedback({ type: "error", message: validationError });
       return;
     }
 
