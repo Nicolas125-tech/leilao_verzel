@@ -1,3 +1,4 @@
+import { observeServerDate } from "../utils/serverClock.ts";
 import type {
   AuctioneerDashboard,
   AuditChain,
@@ -51,6 +52,17 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
+function newIdempotencyKey(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  // Fallback para ambientes sem crypto.randomUUID.
+  return `idemp-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
 async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
@@ -66,6 +78,22 @@ async function apiRequest<T>(
     headers.Authorization = `Bearer ${token}`;
   }
 
+  // Idempotência (F-6): toda escrita leva uma chave única por operação, a
+  // mesma em todas as tentativas desta chamada. O backend honra a chave em
+  // lance e depósito: a mesma chave com o mesmo conteúdo devolve a resposta
+  // original em vez de executar de novo; com outro conteúdo, 409.
+  const method = (options.method ?? "GET").toUpperCase();
+  const isReadOnly = method === "GET" || method === "HEAD";
+  if (!isReadOnly) {
+    headers["Idempotency-Key"] = newIdempotencyKey();
+  }
+
+  // Retentativas só para leituras (F-6): retentar um POST após erro de rede
+  // ou 502/503/504 podia registrar o lance/depósito duas vezes, porque não
+  // há como saber se o servidor já processou a primeira tentativa.
+  const shouldRetry = (attempt: number): boolean =>
+    isReadOnly && attempt < maxRetries;
+
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     let response: Response;
     try {
@@ -73,8 +101,10 @@ async function apiRequest<T>(
         ...options,
         headers,
       });
+      // Calibra o relógio do servidor com o `Date` da primeira resposta (F-4).
+      observeServerDate(response.headers.get("Date"));
     } catch (networkErr) {
-      if (attempt < maxRetries) {
+      if (shouldRetry(attempt)) {
         await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
         continue;
       }
@@ -83,7 +113,7 @@ async function apiRequest<T>(
 
     if (
       (response.status === 502 || response.status === 503 || response.status === 504) &&
-      attempt < maxRetries
+      shouldRetry(attempt)
     ) {
       await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)));
       continue;
