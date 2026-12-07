@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { NotificationBell } from "./NotificationBell.tsx";
+import { QuickDeposit } from "./QuickDeposit.tsx";
 import { VerzelEmblem } from "./VerzelEmblem.tsx";
 import { SEED_ACCOUNTS, useAuth } from "../context/AuthContext.tsx";
 import { useTheme } from "../context/ThemeContext.tsx";
@@ -14,19 +15,8 @@ export const Header: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const [isQuickDepositing, setIsQuickDepositing] = useState(false);
   const [isSwitchingProfile, setIsSwitchingProfile] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
-
-  const handleQuickDeposit = async () => {
-    if (isQuickDepositing) return;
-    setIsQuickDepositing(true);
-    try {
-      await deposit(100000);
-    } finally {
-      setIsQuickDepositing(false);
-    }
-  };
 
   const handleProfileSwitch = async (email: string) => {
     const preset = SEED_ACCOUNTS.find((a) => a.email === email);
@@ -176,15 +166,8 @@ export const Header: React.FC = () => {
               </span>
             </div>
 
-            <button
-              type="button"
-              disabled={isQuickDepositing}
-              onClick={() => void handleQuickDeposit()}
-              title="Depositar R$ 1.000,00 na carteira"
-              className="rounded-sm border border-primary bg-primary px-3 py-1.5 font-sans text-xs font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50 tabular-nums dark:border-gold dark:bg-gold dark:text-charcoal-bg dark:hover:bg-gold-hover shrink-0"
-            >
-              {isQuickDepositing ? "Depositando..." : "+ R$ 1.000"}
-            </button>
+            {/* F-8: depósito rápido com confirmação e feedback. */}
+            <QuickDeposit wallet={wallet} deposit={deposit} />
           </div>
         )}
       </div>
