@@ -1,5 +1,13 @@
 export type UserRole = "BIDDER" | "AUCTIONEER";
 
+/**
+ * Valor de atributo de obra: só primitivos (E-13). Objeto aninhado é
+ * rejeitado na borda (services/apiSchemas.ts) em vez de virar
+ * "[object Object]" na tela.
+ */
+export type ArtworkAttributeValue = string | number | boolean | null;
+export type ArtworkAttributes = Record<string, ArtworkAttributeValue>;
+
 export interface User {
   id: string;
   name: string;
@@ -52,8 +60,9 @@ export interface CatalogItem {
   date_display: string;
   medium_display: string;
   image_url: string;
-  attributes: Record<string, unknown>;
-  source: "cleveland_art" | "local_fallback" | string;
+  attributes: ArtworkAttributes;
+  source: "cleveland_art" | "local_fallback";
+  notice?: string | null;
 }
 
 export interface Bid {
@@ -92,7 +101,7 @@ export interface Lot {
   date_display: string;
   medium_display: string;
   image_url: string;
-  attributes_json: Record<string, unknown>;
+  attributes_json: ArtworkAttributes;
   starting_bid_cents: number;
   min_increment_cents: number;
   current_bid_cents: number | null;
@@ -120,7 +129,7 @@ export interface LotCreatePayload {
   date_display: string;
   medium_display: string;
   image_url: string;
-  attributes_json: Record<string, unknown>;
+  attributes_json: ArtworkAttributes;
   starting_bid_cents: number;
   min_increment_cents: number;
   start_time: string;
@@ -136,7 +145,7 @@ export interface PublicReceipt {
   date_display: string;
   medium_display: string;
   image_url: string;
-  attributes_json: Record<string, unknown>;
+  attributes_json: ArtworkAttributes;
   winner_masked_name: string;
   final_amount_cents: number;
   final_bid_hash: string;
@@ -149,7 +158,7 @@ export interface PublicReceipt {
 export interface ParticipatedLotItem {
   lot: Lot;
   my_highest_bid_cents: number;
-  user_bid_status: "WINNING" | "OUTBID" | "WON" | "CANCELLED" | string;
+  user_bid_status: "WINNING" | "OUTBID" | "WON" | "CANCELLED";
 }
 
 export interface BidderBidsAndWins {
@@ -163,7 +172,8 @@ export interface DisputeCounts {
   lost: number;
 }
 
-export type DisputeStatus = "WINNING" | "OUTBID" | "WON" | "LOST";
+// CANCELLED: o backend emite esse status para lote cancelado.
+export type DisputeStatus = "WINNING" | "OUTBID" | "WON" | "LOST" | "CANCELLED";
 
 export interface DisputeItem {
   lot_id: string;
@@ -176,7 +186,7 @@ export interface DisputeItem {
   current_bid_cents: number;
   ends_at_iso: string;
   time_remaining_formatted: string;
-  status: DisputeStatus | string;
+  status: DisputeStatus;
   leader_pseudonym: string;
   is_user_winning: boolean;
 }
@@ -208,7 +218,7 @@ export interface AuditNode {
   node_signature: string;
   is_signature_valid: boolean;
   is_valid: boolean;
-  status: string;
+  status: "valid" | "invalid";
 }
 
 export interface AuditChain {

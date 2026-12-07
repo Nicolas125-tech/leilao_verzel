@@ -359,4 +359,34 @@ describe("useLotWebSocket — eventos e reconexão com lance no meio (E-33)", ()
       ["bid-1"],
     );
   });
+
+  it("E-13: NEW_BID fora do contrato é descartado sem alterar o estado válido", async () => {
+    const bid1 = makeBid("bid-1", 1, 150000);
+    mockGetById.mockResolvedValue(makeLot([bid1], 1, 150000));
+    await renderProbe();
+    await openSocket(0);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await act(async () => {
+        MockWebSocket.instances[0].simulateMessage({
+          event: "NEW_BID",
+          lot_id: "lot-1",
+          current_bid_cents: "999999",
+          bid_count: 99,
+          bid: { ...makeBid("bid-x", 99, 999999), amount_cents: "999999" },
+        });
+      });
+    } finally {
+      warn.mockRestore();
+    }
+
+    assert.equal(latest?.lotData?.current_bid_cents, 150000);
+    assert.equal(latest?.lotData?.bid_count, 1);
+    assert.deepEqual(
+      latest?.bidsHistory.map((b) => b.id),
+      ["bid-1"],
+    );
+    assert.equal(mockRefreshWallet.mock.calls.length, 0);
+  });
 });

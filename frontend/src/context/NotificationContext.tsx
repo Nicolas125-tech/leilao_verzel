@@ -11,6 +11,11 @@ import { useNavigate } from "react-router-dom";
 import { X } from "lucide-react";
 import { useAuth } from "./AuthContext.tsx";
 import { getStoredToken } from "../services/api.ts";
+import {
+  notificationWsMessageSchema,
+  parseStoredNotifications,
+  parseWsPayload,
+} from "../services/apiSchemas.ts";
 import { formatBrlCents } from "../utils/formatters.ts";
 
 export interface AuctionNotification {
@@ -119,11 +124,11 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       const raw = localStorage.getItem(storageKey);
       if (raw) {
-        const parsed = JSON.parse(raw) as Array<
-          Omit<AuctionNotification, "createdAt"> & { createdAt: string }
-        >;
+        // E-13: valida item a item; entradas fora do contrato (ex.:
+        // gravadas por uma versão antiga) são descartadas, sem derrubar
+        // as notificações válidas.
         setNotifications(
-          parsed.map((item) => ({
+          parseStoredNotifications(raw).map((item) => ({
             ...item,
             createdAt: new Date(item.createdAt),
           })),
@@ -234,8 +239,15 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
       ws.onmessage = (event: MessageEvent) => {
         if (!isSubscribed) return;
         try {
-          const data = JSON.parse(event.data);
-          if (data.type === "NOTIFICATION" && data.event === "OUTBID") {
+          // E-13: frame fora do contrato é descartado com aviso claro,
+          // sem virar notificação/toast com dado inválido.
+          const data = parseWsPayload(
+            notificationWsMessageSchema,
+            JSON.parse(event.data) as unknown,
+            "notificações",
+          );
+          if (!data) return;
+          if (data.event === "OUTBID") {
             const formatted = formatBrlCents(data.new_highest_bid_cents);
             const lotNumber = data.lot_number ?? "";
             const artworkTitle = data.artwork_title ?? "";
@@ -247,10 +259,10 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
               type: "OUTBID",
               title: "Cobriram seu lance",
               message: `Lote ${lotNumber} (${artworkTitle}) recebeu uma nova oferta de ${formatted}.`,
-              lotId: String(data.lot_id),
+              lotId: data.lot_id,
               read: false,
               createdAt: new Date(),
-              actionUrl: data.action_url || `/lots/${data.lot_id}`,
+              actionUrl: data.action_url ?? `/lots/${data.lot_id}`,
             };
 
             setNotifications((prev) => {
@@ -279,7 +291,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
               type: "LOT_EXTENDED",
               title: "Prorrogação de Lote",
               message: "Um lote em que você participa recebeu lance nos minutos finais e foi prorrogado (+2 min).",
-              lotId: String(data.lot_id),
+              lotId: data.lot_id,
               read: false,
               createdAt: new Date(),
               actionUrl: `/lots/${data.lot_id}`,
