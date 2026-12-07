@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import logging
 import sys
 import uuid
@@ -91,43 +92,113 @@ FALLBACK_LOT_104: dict[str, Any] = {
 }
 
 
-async def _resolve_seed_artwork(query: str, fallback: dict[str, Any]) -> dict[str, Any]:
+# Arte local embutida dos lotes de demonstração. É a única fonte usada na
+# criação do seed (boot): nenhuma chamada à API externa do Cleveland Museum
+# acontece nesse caminho, então o boot não depende de uma API pública nem
+# muta lotes existentes de forma não determinística (E-11).
+LOCAL_SEED_ARTWORKS: dict[int, dict[str, Any]] = {
+    101: FALLBACK_LOT_101,
+    102: FALLBACK_LOT_102,
+    103: FALLBACK_LOT_103,
+    104: FALLBACK_LOT_104,
+}
+
+_SEED_ARTWORK_QUERIES: dict[int, str] = {
+    101: "landscape",
+    102: "van gogh",
+    103: "monet",
+    104: "water lilies",
+}
+
+
+def _local_seed_artworks() -> dict[int, dict[str, Any]]:
+    """Cópia profunda da arte local, para não compartilhar dicts mutáveis."""
+    return copy.deepcopy(LOCAL_SEED_ARTWORKS)
+
+
+async def _resolve_seed_artwork(query: str) -> dict[str, Any] | None:
+    """Busca uma obra na API externa. Só para atualização manual (ver
+    ``refresh_seed_artwork_from_external_api``) — nunca no boot/seed.
+
+    Retorna ``None`` quando a API está fora ou não devolve obra, para o
+    chamador simplesmente não alterar nada (sem rebaixar a arte existente
+    para o fallback local). ``httpx.InvalidURL`` não é subclasse de
+    ``httpx.HTTPError`` (ex.: ``NO_PROXY`` com literal IPv6 que o httpx não
+    parseia), por isso precisa ser capturado explicitamente.
+    """
     try:
         artworks = await catalog.fetch_external_artworks(query)
-        if artworks and len(artworks) > 0:
-            first = artworks[0]
-            return {
-                "external_artwork_id": first["external_id"],
-                "title": first["title"],
-                "artist": first["artist"],
-                "date_display": first["date_display"],
-                "medium_display": first["medium_display"],
-                "image_url": first["image_url"],
-                "attributes_json": first["attributes"],
-            }
-    except (httpx.HTTPError, httpx.TimeoutException) as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         logger.warning(
-            "Seed: Falha ao buscar '%s' na API externa, usando contingência local: %s",
+            "Seed: falha ao buscar '%s' na API externa; nada será alterado: %s",
             query,
             exc,
         )
+        return None
 
-    return fallback
+    if not artworks:
+        return None
 
-
-async def _resolve_all_seed_artworks() -> dict[int, dict[str, Any]]:
-    art_101, art_102, art_103, art_104 = await asyncio.gather(
-        _resolve_seed_artwork("landscape", FALLBACK_LOT_101),
-        _resolve_seed_artwork("van gogh", FALLBACK_LOT_102),
-        _resolve_seed_artwork("monet", FALLBACK_LOT_103),
-        _resolve_seed_artwork("water lilies", FALLBACK_LOT_104),
-    )
+    first = artworks[0]
     return {
-        101: art_101,
-        102: art_102,
-        103: art_103,
-        104: art_104,
+        "external_artwork_id": first["external_id"],
+        "title": first["title"],
+        "artist": first["artist"],
+        "date_display": first["date_display"],
+        "medium_display": first["medium_display"],
+        "image_url": first["image_url"],
+        "attributes_json": first["attributes"],
     }
+
+
+async def _resolve_all_seed_artworks() -> dict[int, dict[str, Any] | None]:
+    resolved = await asyncio.gather(
+        *(
+            _resolve_seed_artwork(query)
+            for query in _SEED_ARTWORK_QUERIES.values()
+        )
+    )
+    return dict(zip(_SEED_ARTWORK_QUERIES, resolved, strict=True))
+
+
+async def refresh_seed_artwork_from_external_api(db: AsyncSession) -> int:
+    """Atualiza a arte dos lotes demo a partir da API externa, sob demanda.
+
+    Comando manual do operador — nunca chamado por ``run_seed`` nem pelo
+    boot. Só toca lotes 101-104 ainda sem lances (``SCHEDULED``/``LIVE`` com
+    ``bid_count == 0``): lote com lance, encerrado ou cancelado é histórico
+    e não é reescrito. Lote cuja busca falhar (API fora, ``InvalidURL`` etc.)
+    fica exatamente como está. Retorna quantos lotes foram atualizados.
+    """
+    resolved_by_lot = await _resolve_all_seed_artworks()
+
+    lots_res = await db.execute(
+        select(Lot).where(Lot.lot_number.in_(sorted(resolved_by_lot)))
+    )
+    updated = 0
+    for lot_obj in lots_res.scalars().all():
+        target_art = resolved_by_lot.get(lot_obj.lot_number)
+        if target_art is None:
+            continue
+        if lot_obj.status not in ("SCHEDULED", "LIVE") or lot_obj.bid_count:
+            continue
+        if lot_obj.image_url == target_art["image_url"]:
+            continue
+        lot_obj.external_artwork_id = target_art["external_artwork_id"]
+        lot_obj.title = target_art["title"]
+        lot_obj.artist = target_art["artist"]
+        lot_obj.date_display = target_art["date_display"]
+        lot_obj.medium_display = target_art["medium_display"]
+        lot_obj.image_url = target_art["image_url"]
+        lot_obj.attributes_json = target_art["attributes_json"]
+        # title/artist/image_url entram no selo do lote (E-4): re-sela para
+        # a atualização manual não parecer adulteração na auditoria.
+        lot_obj.integrity_seal = build_lot_seal(lot_obj)
+        updated += 1
+
+    if updated:
+        await db.commit()
+    return updated
 
 
 def _build_seeded_bid(
@@ -171,7 +242,7 @@ def _build_seeded_bid(
     )
 
 
-def _build_user(name: str, email: str, role: str, password: str = "Verzel2026!") -> User:
+def _build_user(name: str, email: str, role: str, password: str) -> User:
     user_id = uuid.uuid4()
     pub_code = generate_public_code(user_id, role)
     masked = mask_name(name, pub_code)
@@ -186,35 +257,57 @@ def _build_user(name: str, email: str, role: str, password: str = "Verzel2026!")
     )
 
 
+def _seed_demo_enabled() -> bool:
+    """Gate do E-2: seed demo só com opt-in explícito fora de produção."""
+    return settings.SEED_DEMO and settings.ENVIRONMENT != "production"
+
+
+def _require_seed_demo_password() -> str:
+    password = settings.SEED_DEMO_PASSWORD
+    if not password:
+        raise RuntimeError(
+            "SEED_DEMO=true exige SEED_DEMO_PASSWORD; "
+            "nenhuma senha padrão será usada."
+        )
+    return password
+
+
 async def run_seed(db: AsyncSession) -> None:
-    resolved_by_lot = await _resolve_all_seed_artworks()
+    """Cria os dados de demonstração só quando ausentes (E-11).
+
+    Sem fase de "atualização": se o seed já existe, retorna sem alterar
+    nenhum lote (nem título/artista/imagem) e sem buscar a API externa.
+    Na criação, a arte vem só dos fallbacks locais embutidos — o boot
+    nunca depende da API do Cleveland Museum. Atualizar a arte a partir
+    da API externa é operação manual explícita
+    (``refresh_seed_artwork_from_external_api``), fora do boot.
+
+    O gate do E-2 também é aplicado aqui: sem ``SEED_DEMO=true`` fora de
+    produção, nada é criado; com o gate aberto, a senha das contas demo
+    precisa vir de ``SEED_DEMO_PASSWORD`` (sem default no código).
+    """
+    if not _seed_demo_enabled():
+        logger.info("Seed demo desativado; nenhum dado de demonstração criado.")
+        return
 
     existing = await db.execute(
         select(User).where(User.email == "curador@verzel.com.br")
     )
     if existing.scalar_one_or_none() is not None:
-        lots_res = await db.execute(select(Lot))
-        updated = False
-        for lot_obj in lots_res.scalars().all():
-            target_art = resolved_by_lot.get(lot_obj.lot_number)
-            if target_art and lot_obj.image_url != target_art["image_url"]:
-                lot_obj.external_artwork_id = target_art["external_artwork_id"]
-                lot_obj.title = target_art["title"]
-                lot_obj.artist = target_art["artist"]
-                lot_obj.date_display = target_art["date_display"]
-                lot_obj.medium_display = target_art["medium_display"]
-                lot_obj.image_url = target_art["image_url"]
-                lot_obj.attributes_json = target_art["attributes_json"]
-                updated = True
-        if updated:
-            await db.commit()
         return
+
+    password = _require_seed_demo_password()
+    resolved_by_lot = _local_seed_artworks()
 
     now = utc_now()
 
-    auctioneer = _build_user("Helena Curadora", "curador@verzel.com.br", "AUCTIONEER")
-    nicolas = _build_user("Nicolas Brito", "nicolas@verzel.com.br", "BIDDER")
-    marina = _build_user("Marina Silva", "marina@verzel.com.br", "BIDDER")
+    auctioneer = _build_user(
+        "Helena Curadora", "curador@verzel.com.br", "AUCTIONEER", password
+    )
+    nicolas = _build_user(
+        "Nicolas Brito", "nicolas@verzel.com.br", "BIDDER", password
+    )
+    marina = _build_user("Marina Silva", "marina@verzel.com.br", "BIDDER", password)
 
     db.add_all([auctioneer, nicolas, marina])
     await db.flush()
@@ -478,6 +571,11 @@ async def run_seed(db: AsyncSession) -> None:
 
 
 async def reset_demo_data(db: AsyncSession) -> None:
+    if not _seed_demo_enabled():
+        logger.info("Seed demo desativado; reset de demonstração ignorado.")
+        return
+    _require_seed_demo_password()
+
     await db.execute(delete(WinningCertificate))
     await db.execute(delete(WalletTransaction))
     await db.execute(delete(Bid))
@@ -491,6 +589,10 @@ async def reset_demo_data(db: AsyncSession) -> None:
 
 async def _main() -> None:
     if "--reset" in sys.argv:
+        if not _seed_demo_enabled():
+            logger.info("Seed demo desativado; --reset ignorado.")
+            return
+        _require_seed_demo_password()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
             await conn.run_sync(Base.metadata.create_all)
