@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import GENESIS_HASH, format_utc_iso
@@ -27,6 +28,12 @@ from app.services.settlement import MissingWalletError, settle_lot
 from app.services.websocket import ws_manager
 
 logger = logging.getLogger("verzel.auction.catalog")
+
+LOT_NUMBER_SEQUENCE_NAME = "lot_number_seq"
+# E-5: o número do lote vem da sequence do Postgres (atômico); o retry em
+# IntegrityError cobre o residual — sequence dessincronizada, ou o fallback
+# MAX + 1 no SQLite — sem transformar a colisão em 500.
+_MAX_LOT_NUMBER_ATTEMPTS = 3
 
 
 def ensure_utc(dt: datetime) -> datetime:
@@ -84,7 +91,33 @@ async def sync_lot_temporal_state(db: AsyncSession, lot: Lot) -> Lot:
     return lot
 
 
+def _is_lot_number_conflict(exc: IntegrityError) -> bool:
+    """True quando o IntegrityError é a colisão do UNIQUE de lot_number.
+
+    No Postgres a mensagem traz o nome da constraint
+    (``ix_lots_lot_number``); no SQLite, ``UNIQUE constraint failed:
+    lots.lot_number``. Qualquer outro IntegrityError (ex.: FK) não é
+    colisão de número e deve subir imediatamente, sem retry.
+    """
+    return "lot_number" in str(exc.orig) or "lot_number" in str(exc)
+
+
 async def get_next_lot_number(db: AsyncSession) -> int:
+    """Próximo número de lote (E-5).
+
+    No PostgreSQL o número vem de ``nextval('lot_number_seq')``: a chamada
+    é atômica no banco, então N criações simultâneas recebem N números
+    distintos sem lock na aplicação. A sequence começa em 101 (mesma base
+    do ``MAX + 1`` anterior) e a migração 0006 a alinha com
+    ``MAX(lot_number) + 1`` dos dados existentes (seed 101–105 incluído).
+
+    Em outros dialetos (SQLite, usado nos testes locais) não há sequence:
+    mantém-se o ``MAX + 1``; a corrida residual é absorvida pelo retry em
+    ``IntegrityError`` de :func:`create_lot`.
+    """
+    if db.bind.dialect.name == "postgresql":
+        result = await db.execute(select(func.nextval(LOT_NUMBER_SEQUENCE_NAME)))
+        return int(result.scalar_one())
     result = await db.execute(select(func.coalesce(func.max(Lot.lot_number), 100)))
     current_max = result.scalar_one()
     return int(current_max) + 1
@@ -96,7 +129,7 @@ async def create_lot(
     payload: LotCreateRequest,
 ) -> Lot:
     now_utc = datetime.now(UTC)
-    next_number = await get_next_lot_number(db)
+    snapshot_attributes = copy.deepcopy(dict(payload.attributes_json or {}))
 
     if now_utc >= payload.end_time:
         initial_status = "ENDED"
@@ -105,47 +138,72 @@ async def create_lot(
     else:
         initial_status = "LIVE"
 
-    snapshot_attributes = copy.deepcopy(dict(payload.attributes_json or {}))
+    # E-5: mesmo com a sequence, uma colisão de lot_number ainda pode
+    # acontecer (sequence dessincronizada após carga manual, ou o fallback
+    # MAX + 1 em SQLite). Em vez de vazar IntegrityError como 500, o
+    # serviço tenta de novo com um número recém-gerado.
+    last_error: IntegrityError | None = None
+    for attempt in range(1, _MAX_LOT_NUMBER_ATTEMPTS + 1):
+        next_number = await get_next_lot_number(db)
 
-    lot = Lot(
-        id=uuid.uuid4(),
-        lot_number=next_number,
-        auctioneer_id=auctioneer.id,
-        external_artwork_id=str(payload.external_artwork_id).strip(),
-        title=payload.title.strip(),
-        artist=payload.artist.strip(),
-        date_display=payload.date_display.strip(),
-        medium_display=payload.medium_display.strip(),
-        image_url=payload.image_url.strip(),
-        attributes_json=snapshot_attributes,
-        starting_bid_cents=payload.starting_bid_cents,
-        min_increment_cents=payload.min_increment_cents,
-        current_bid_cents=None,
-        leader_user_id=None,
-        leader_masked_name=None,
-        start_time=payload.start_time,
-        end_time=payload.end_time,
-        original_end_time=payload.end_time,
-        extension_count=0,
-        status=initial_status,
-        bid_count=0,
-        head_hash=GENESIS_HASH,
-        settled_at=now_utc if initial_status == "ENDED" else None,
-    )
-    lot.integrity_seal = build_lot_seal(lot)
-    db.add(lot)
-    await db.commit()
-    await db.refresh(lot)
+        lot = Lot(
+            id=uuid.uuid4(),
+            lot_number=next_number,
+            auctioneer_id=auctioneer.id,
+            external_artwork_id=str(payload.external_artwork_id).strip(),
+            title=payload.title.strip(),
+            artist=payload.artist.strip(),
+            date_display=payload.date_display.strip(),
+            medium_display=payload.medium_display.strip(),
+            image_url=payload.image_url.strip(),
+            attributes_json=snapshot_attributes,
+            starting_bid_cents=payload.starting_bid_cents,
+            min_increment_cents=payload.min_increment_cents,
+            current_bid_cents=None,
+            leader_user_id=None,
+            leader_masked_name=None,
+            start_time=payload.start_time,
+            end_time=payload.end_time,
+            original_end_time=payload.end_time,
+            extension_count=0,
+            status=initial_status,
+            bid_count=0,
+            head_hash=GENESIS_HASH,
+            settled_at=now_utc if initial_status == "ENDED" else None,
+        )
+        lot.integrity_seal = build_lot_seal(lot)
+        db.add(lot)
+        try:
+            await db.commit()
+        except IntegrityError as exc:
+            await db.rollback()
+            if not _is_lot_number_conflict(exc):
+                raise
+            last_error = exc
+            logger.warning(
+                "Colisão de lot_number #%s na criação de lote "
+                "(tentativa %s/%s); tentando com novo número",
+                next_number,
+                attempt,
+                _MAX_LOT_NUMBER_ATTEMPTS,
+            )
+            continue
+        await db.refresh(lot)
 
-    logger.info(
-        "Novo lote catalogado: #%s ('%s', %s) com lance inicial de R$ %.2f",
-        lot.lot_number,
-        lot.title,
-        lot.artist,
-        lot.starting_bid_cents / 100,
-    )
+        logger.info(
+            "Novo lote catalogado: #%s ('%s', %s) com lance inicial de R$ %.2f",
+            lot.lot_number,
+            lot.title,
+            lot.artist,
+            lot.starting_bid_cents / 100,
+        )
 
-    return lot
+        return lot
+
+    # Só se chega aqui com as tentativas esgotadas em colisões de número:
+    # re-levanta o último IntegrityError (comportamento anterior a este PR).
+    assert last_error is not None
+    raise last_error
 
 
 async def list_public_lots(
@@ -371,3 +429,4 @@ async def get_my_disputes(db: AsyncSession, bidder: User) -> MyDisputesResponse:
         ),
         items=items,
     )
+

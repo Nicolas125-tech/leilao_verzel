@@ -11,6 +11,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    Sequence,
     String,
     Text,
     UniqueConstraint,
@@ -35,6 +36,11 @@ class Lot(Base, TimestampMixin):
     )
     lot_number: Mapped[int] = mapped_column(
         Integer,
+        # E-5: número do lote vem da sequence do Postgres (nextval), criada
+        # pela migração 0006 e pelo create_all nos testes; começa em 101,
+        # mesma base do MAX + 1 anterior. No SQLite a Sequence é ignorada
+        # e o serviço usa o fallback MAX + 1.
+        Sequence("lot_number_seq", start=101),
         unique=True,
         index=True,
         autoincrement=True,
@@ -249,3 +255,4 @@ class CatalogCache(Base):
         nullable=False,
         index=True,
     )
+
