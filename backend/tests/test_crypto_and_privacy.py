@@ -1,4 +1,5 @@
 import hashlib
+import re
 import uuid
 from datetime import UTC, datetime
 
@@ -69,10 +70,22 @@ def test_public_code_format_and_determinism():
 
     assert code_bidder.startswith("LIC-")
     assert code_auctioneer.startswith("LEI-")
-    assert len(code_bidder) == 8
-    assert len(code_auctioneer) == 8
+    # E-6: token de 8 hex (12 caracteres no total) em vez de 4 hex (8).
+    assert len(code_bidder) == 12
+    assert len(code_auctioneer) == 12
+    assert re.fullmatch(r"LIC-[0-9A-F]{8}", code_bidder)
+    assert re.fullmatch(r"LEI-[0-9A-F]{8}", code_auctioneer)
     assert generate_public_code(user_id, "BIDDER") == code_bidder
     assert generate_public_code(str(user_id), "BIDDER") == code_bidder
+    # Compatibilidade com o formato antigo: os 4 primeiros caracteres do
+    # novo token são o código que o formato de 4 hex gerava para o mesmo usuário.
+    assert code_bidder[4:8] == hashlib.sha256(str(user_id).encode("utf-8")).hexdigest()[:4].upper()
+    # O salt só existe para o retry em colisão: sem salt, determinístico;
+    # com salt, gera um código diferente para o mesmo user_id.
+    assert generate_public_code(user_id, "BIDDER", salt="abc123") != code_bidder
+    assert generate_public_code(user_id, "BIDDER", salt="abc123") == generate_public_code(
+        user_id, "BIDDER", salt="abc123"
+    )
 
 
 def test_name_masking_privacy():
