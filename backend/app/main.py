@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import Depends, FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -54,6 +55,7 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("Aviso ao sincronizar tabelas no startup: %s", exc)
     worker_task = asyncio.create_task(settlement_background_worker(interval_seconds=15))
+    app.state.settlement_worker_task = worker_task
     try:
         yield
     finally:
@@ -121,19 +123,86 @@ async def root():
     }
 
 
-@app.get("/health")
-async def check_auction_system_health(db: AsyncSession = Depends(get_db)):
-    database_connected = True
+async def _check_database(db: AsyncSession) -> bool:
+    """Checagem real do banco (SELECT 1); False quando ele está fora."""
     try:
         await db.execute(text("SELECT 1"))
+        return True
     except Exception as exc:
         logger.error("Erro na verificação de conectividade da base de dados: %s", exc)
-        database_connected = False
+        return False
 
+
+def settlement_worker_status(application: FastAPI) -> str:
+    """Estado do worker de liquidação: "running" | "stopped" | "not_started".
+
+    "not_started" só acontece quando o lifespan não rodou (ex.: testes via
+    ASGITransport, que não executa o lifespan); em produção o lifespan sempre
+    registra a task em `app.state` antes de servir a primeira requisição.
+    """
+    task = getattr(application.state, "settlement_worker_task", None)
+    if task is None:
+        return "not_started"
+    return "stopped" if task.done() else "running"
+
+
+def _health_payload(database_connected: bool, worker: str, status: str) -> dict:
     return {
-        "status": "healthy" if database_connected else "degraded",
+        "status": status,
         "database": "connected" if database_connected else "disconnected",
+        "settlement_worker": worker,
         "environment": settings.ENVIRONMENT,
         "service": "verzel-auction-api",
         "timestamp": utc_now().isoformat(),
     }
+
+
+@app.get("/healthz")
+async def liveness_probe():
+    """Liveness: só prova que o processo está vivo; não toca no banco.
+
+    Serve para um orquestrador reiniciar o processo travado sem derrubá-lo
+    por uma indisponibilidade transitória do banco.
+    """
+    return {
+        "status": "ok",
+        "service": "verzel-auction-api",
+        "timestamp": utc_now().isoformat(),
+    }
+
+
+@app.get("/health")
+async def check_auction_system_health(db: AsyncSession = Depends(get_db)):
+    """Healthcheck composto (compat: o health check do Render aponta para cá).
+
+    Banco fora -> HTTP 503 com {"status": "degraded", ...}, para o
+    orquestrador tirar a API degradada de rotação em vez de rotear tráfego
+    para ela. O estado do worker de liquidação é informado no corpo, mas não
+    muda o status deste endpoint (a métrica do E-9 é só o banco); quem precisa
+    do worker no cálculo usa /readyz.
+    """
+    database_connected = await _check_database(db)
+    worker = settlement_worker_status(app)
+    status = "healthy" if database_connected else "degraded"
+    return JSONResponse(
+        status_code=200 if database_connected else 503,
+        content=_health_payload(database_connected, worker, status),
+    )
+
+
+@app.get("/readyz")
+async def readiness_probe(db: AsyncSession = Depends(get_db)):
+    """Readiness: banco (SELECT 1) + worker de liquidação vivo.
+
+    Retorna 503 quando o banco está fora ou o worker parou. "not_started"
+    (lifespan não executado, ex.: testes via ASGITransport) não reprova: em
+    produção o lifespan sempre registra o worker antes de servir requisições.
+    """
+    database_connected = await _check_database(db)
+    worker = settlement_worker_status(app)
+    ready = database_connected and worker in ("running", "not_started")
+    status = "ready" if ready else "not_ready"
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content=_health_payload(database_connected, worker, status),
+    )
