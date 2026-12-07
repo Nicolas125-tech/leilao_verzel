@@ -18,6 +18,7 @@ from app.core.migrations import assert_schema_at_alembic_head
 from app.models import (
     idempotency,  # noqa: F401
     lot,  # noqa: F401
+    refresh_token,  # noqa: F401  (E-8: tabela refresh_tokens no create_all)
     user,  # noqa: F401
     wallet,  # noqa: F401
 )

@@ -12,8 +12,16 @@ export interface User {
 
 export interface TokenResponse {
   access_token: string;
+  // E-8: refresh token opaco (7 dias, rotacionado a cada uso, revogável).
+  refresh_token: string;
   token_type: string;
   user: User;
+}
+
+export interface RefreshResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
 }
 
 export interface Wallet {

@@ -2,7 +2,7 @@ import uuid
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import String, Uuid
+from sqlalchemy import Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin
@@ -25,6 +25,13 @@ class User(Base, TimestampMixin):
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="BIDDER")
     public_code: Mapped[str] = mapped_column(String(16), unique=True, index=True, nullable=False)
     masked_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    # E-8: versão de revogação dos access tokens. O JWT carrega `ver` com
+    # este valor (ver `core/security.py:create_access_token`) e `deps.py`
+    # rejeita qualquer token cuja versão não bata com a do banco. A troca de
+    # senha incrementa a versão, invalidando imediatamente todos os access
+    # tokens já emitidos — sem esperar os 30 minutos de expiração e sem
+    # precisar de blacklist.
+    token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     wallet: Mapped["Wallet"] = relationship(
         "Wallet",

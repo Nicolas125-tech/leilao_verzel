@@ -9,6 +9,7 @@ import type {
   LotCreatePayload,
   MyDisputesResponse,
   PublicReceipt,
+  RefreshResponse,
   TokenResponse,
   User,
   Wallet,
@@ -32,6 +33,10 @@ function resolveApiBaseUrl(): string {
 const RAW_API_URL = resolveApiBaseUrl();
 const API_BASE = `${RAW_API_URL}/api/v1`;
 const TOKEN_STORAGE_KEY = "verzel_token";
+// E-8: o refresh token (opaco, 7 dias) vive ao lado do access token. Ele é
+// a única coisa que renova a sessão sem pedir a senha de novo — e é
+// revogável no servidor (logout, troca de senha, reuso detectado).
+const REFRESH_TOKEN_STORAGE_KEY = "verzel_refresh_token";
 
 export function getStoredToken(): string | null {
   try {
@@ -53,6 +58,26 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
+export function getStoredRefreshToken(): string | null {
+  try {
+    return localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredRefreshToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Armazenamento indisponível: o refresh vale só nesta sessão.
+  }
+}
+
 function newIdempotencyKey(): string {
   if (
     typeof crypto !== "undefined" &&
@@ -62,6 +87,74 @@ function newIdempotencyKey(): string {
   }
   // Fallback para ambientes sem crypto.randomUUID.
   return `idemp-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
+// E-8: renovação do access token (30 min) com o refresh token.
+//
+// Várias chamadas podem receber 401 ao mesmo tempo (ex.: o lote e a
+// carteira atualizando juntos): um único refresh em voo serve a todas —
+// sem isso, cada uma rotacionaria o token e as demais veriam "reuso" e
+// teriam a sessão revogada.
+let refreshPromise: Promise<boolean> | null = null;
+
+async function tryRefreshAccessToken(): Promise<boolean> {
+  if (refreshPromise) {
+    return refreshPromise;
+  }
+  refreshPromise = (async () => {
+    const refreshToken = getStoredRefreshToken();
+    if (!refreshToken) {
+      return false;
+    }
+    try {
+      const res = await authApi.refresh(refreshToken);
+      setStoredToken(res.access_token);
+      setStoredRefreshToken(res.refresh_token);
+      return true;
+    } catch {
+      // Refresh inválido, expirado ou reutilizado: a sessão morreu no
+      // servidor. Limpa os dois tokens para não repetir a tentativa.
+      setStoredToken(null);
+      setStoredRefreshToken(null);
+      return false;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+  return refreshPromise;
+}
+
+function decodeJwtPayload(token: string): { exp?: number } | null {
+  try {
+    const part = token.split(".")[1];
+    if (!part) {
+      return null;
+    }
+    // Só lê o `exp` (sem verificar assinatura — isso é papel do servidor).
+    const normalized = part.replace(/-/g, "+").replace(/_/g, "/");
+    const padded =
+      normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    const json = atob(padded);
+    return JSON.parse(json) as { exp?: number };
+  } catch {
+    return null;
+  }
+}
+
+// Garante um access token usável antes de abrir um canal que não se
+// renova sozinho (o WebSocket de notificações). Devolve false quando a
+// sessão morreu e não há como renovar.
+export async function ensureFreshAccessToken(): Promise<boolean> {
+  const token = getStoredToken();
+  if (!token) {
+    return false;
+  }
+  const payload = decodeJwtPayload(token);
+  const expiresAtMs = payload?.exp ? payload.exp * 1000 : 0;
+  if (!expiresAtMs || expiresAtMs - Date.now() > 60_000) {
+    return true;
+  }
+  return tryRefreshAccessToken();
 }
 
 async function apiRequest<T>(
@@ -95,6 +188,11 @@ async function apiRequest<T>(
   const shouldRetry = (attempt: number): boolean =>
     isReadOnly && attempt < maxRetries;
 
+  // E-8: o access token dura 30 minutos. Um 401 por expiração tenta a
+  // renovação uma única vez por chamada e refaz a requisição com o token
+  // novo — inclusive POSTs, que foram rejeitados antes de executar.
+  let refreshedOnce = false;
+
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     let response: Response;
     try {
@@ -118,6 +216,23 @@ async function apiRequest<T>(
     ) {
       await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)));
       continue;
+    }
+
+    if (
+      response.status === 401 &&
+      !refreshedOnce &&
+      path !== "/auth/refresh"
+    ) {
+      refreshedOnce = true;
+      const renewed = await tryRefreshAccessToken();
+      if (renewed) {
+        const freshToken = getStoredToken();
+        if (freshToken) {
+          headers.Authorization = `Bearer ${freshToken}`;
+        }
+        continue;
+      }
+      // Sem refresh válido, a sessão morreu: cai no erro 401 abaixo.
     }
 
     if (!response.ok) {
@@ -162,6 +277,39 @@ export const authApi = {
 
   me(): Promise<User> {
     return apiRequest<User>("/auth/me");
+  },
+
+  // E-8: troca o refresh token por um par novo (o servidor rotaciona: o
+  // token enviado não vale mais). Não passa pelo retry de 401 do
+  // `apiRequest` — um refresh inválido é erro final, não expiração.
+  refresh(refreshToken: string): Promise<RefreshResponse> {
+    return apiRequest<RefreshResponse>("/auth/refresh", {
+      method: "POST",
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+  },
+
+  logout(refreshToken: string): Promise<{ detail: string }> {
+    return apiRequest<{ detail: string }>("/auth/logout", {
+      method: "POST",
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+  },
+
+  // E-8: a troca de senha revoga a sessão antiga no servidor (access +
+  // refresh). A resposta traz um par novo — quem chama precisa guardá-lo
+  // (ver `AuthContext.changePassword`).
+  changePassword(
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<TokenResponse> {
+    return apiRequest<TokenResponse>("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    });
   },
 };
 
