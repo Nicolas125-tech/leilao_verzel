@@ -3,9 +3,13 @@ from collections import defaultdict
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import get_db
 from app.core.security import decode_access_token
+from app.models.user import User
 
 logger = logging.getLogger("verzel.auction.websocket")
 
@@ -133,6 +137,7 @@ async def stream_user_notifications(
     websocket: WebSocket,
     user_id: str | None = None,
     token: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
 ):
     resolved_token = token or websocket.query_params.get("token")
     if not resolved_token:
@@ -150,6 +155,23 @@ async def stream_user_notifications(
         return
 
     if user_id and str(user_id) != str(token_user_id):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    # E-8: o token só é validado no handshake do WS, então uma conexão já
+    # aberta sobrevive à troca de senha. Pelo menos a (re)conexão com um
+    # token de antes da troca é rejeitada: o `ver` do token precisa bater
+    # com o User.token_version atual. Conexões já abertas continuam até
+    # caírem — limitação conhecida, documentada no PR.
+    try:
+        token_user_uuid = UUID(token_user_id)
+        token_version = int(payload.get("ver", 0))
+    except (ValueError, TypeError):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    result = await db.execute(select(User).where(User.id == token_user_uuid))
+    token_user = result.scalar_one_or_none()
+    if token_user is None or token_user.token_version != token_version:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 

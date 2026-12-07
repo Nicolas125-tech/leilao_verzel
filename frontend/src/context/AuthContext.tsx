@@ -5,7 +5,7 @@ import React, {
   useEffect,
   useState,
 } from "react";
-import { authApi, getStoredToken, setStoredToken } from "../services/api.ts";
+import { authApi, getStoredRefreshToken, getStoredToken, setStoredRefreshToken, setStoredToken } from "../services/api.ts";
 import type { User, UserRole } from "../types/api.ts";
 
 export interface SeedAccountPreset {
@@ -59,6 +59,12 @@ interface AuthContextValue {
   ) => Promise<User>;
   quickSeedLogin: (preset: SeedAccountPreset) => Promise<User>;
   logout: () => void;
+  // E-8: a troca de senha revoga a sessão antiga no servidor; este método
+  // guarda o par novo devolvido pela API para a sessão continuar válida.
+  changePassword: (
+    currentPassword: string,
+    newPassword: string,
+  ) => Promise<User>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -81,7 +87,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       const me = await authApi.me();
       setUser(me);
     } catch {
+      // Sessão morta (nem o refresh salvou): limpa os dois tokens.
       setStoredToken(null);
+      setStoredRefreshToken(null);
       setUser(null);
     } finally {
       setIsLoading(false);
@@ -95,6 +103,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const login = async (email: string, password: string): Promise<User> => {
     const res = await authApi.login(email, password);
     setStoredToken(res.access_token);
+    setStoredRefreshToken(res.refresh_token);
     setUser(res.user);
     return res.user;
   };
@@ -106,6 +115,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   ): Promise<User> => {
     const res = await authApi.register(name, email, password);
     setStoredToken(res.access_token);
+    setStoredRefreshToken(res.refresh_token);
     setUser(res.user);
     return res.user;
   };
@@ -113,10 +123,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const quickSeedLogin = (preset: SeedAccountPreset): Promise<User> =>
     login(preset.email, preset.password);
 
-  const logout = () => {
-    setStoredToken(null);
-    setUser(null);
+  const changePassword = async (
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<User> => {
+    const res = await authApi.changePassword(currentPassword, newPassword);
+    setStoredToken(res.access_token);
+    setStoredRefreshToken(res.refresh_token);
+    setUser(res.user);
+    return res.user;
   };
+
+  const logout = useCallback(() => {
+    // E-8: revoga o refresh no servidor para a sessão não sobreviver em
+    // outro lugar; a sessão local morre imediatamente, sem esperar a rede.
+    const refreshToken = getStoredRefreshToken();
+    if (refreshToken) {
+      void authApi.logout(refreshToken).catch(() => {
+        // O logout local já aconteceu; falha de rede aqui não recria sessão.
+      });
+    }
+    setStoredToken(null);
+    setStoredRefreshToken(null);
+    setUser(null);
+  }, []);
 
   return (
     <AuthContext.Provider
@@ -127,6 +157,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         register,
         quickSeedLogin,
         logout,
+        changePassword,
       }}
     >
       {children}
