@@ -1,4 +1,23 @@
 import { observeServerDate } from "../utils/serverClock.ts";
+import {
+  ApiContractError,
+  auctioneerDashboardSchema,
+  auditChainSchema,
+  bidSchema,
+  bidderBidsAndWinsSchema,
+  catalogItemSchema,
+  lotSchema,
+  myDisputesResponseSchema,
+  parseApiResponse,
+  publicReceiptSchema,
+  tokenResponseSchema,
+  userSchema,
+  walletSchema,
+  walletTransactionSchema,
+} from "./apiSchemas.ts";
+import type { z } from "zod";
+
+export { ApiContractError };
 import type {
   AuctioneerDashboard,
   AuditChain,
@@ -64,8 +83,15 @@ function newIdempotencyKey(): string {
   return `idemp-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
 
+/**
+ * Requisição à API com validação de contrato (E-13): a resposta 2xx só
+ * chega ao chamador se passar pelo `schema` do endpoint. Fora do contrato,
+ * lança `ApiContractError` com os campos divergentes — sem retry, porque
+ * repetir a mesma chamada não corrige um payload inválido.
+ */
 async function apiRequest<T>(
   path: string,
+  schema: z.ZodType<T>,
   options: RequestInit = {},
   maxRetries: number = 2,
 ): Promise<T> {
@@ -123,11 +149,22 @@ async function apiRequest<T>(
     if (!response.ok) {
       let errorDetail = `Erro HTTP ${response.status}`;
       try {
-        const errBody = await response.json();
-        if (typeof errBody?.detail === "string") {
-          errorDetail = errBody.detail;
-        } else if (Array.isArray(errBody?.detail)) {
-          errorDetail = errBody.detail.map((d: { msg?: string }) => d.msg).join("; ");
+        const errBody: unknown = await response.json();
+        const detail =
+          typeof errBody === "object" && errBody !== null && "detail" in errBody
+            ? errBody.detail
+            : undefined;
+        if (typeof detail === "string") {
+          errorDetail = detail;
+        } else if (Array.isArray(detail)) {
+          errorDetail = detail
+            .map((d: unknown) =>
+              typeof d === "object" && d !== null && "msg" in d && typeof d.msg === "string"
+                ? d.msg
+                : "",
+            )
+            .filter(Boolean)
+            .join("; ");
         }
       } catch {
         // Corpo de erro fora do formato esperado: mantém a mensagem padrão.
@@ -135,7 +172,13 @@ async function apiRequest<T>(
       throw new Error(errorDetail);
     }
 
-    return (await response.json()) as T;
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      throw new ApiContractError(path, ["corpo da resposta não é JSON válido"]);
+    }
+    return parseApiResponse(schema, body, path);
   }
 
   throw new Error("Serviço temporariamente indisponível.");
@@ -143,7 +186,7 @@ async function apiRequest<T>(
 
 export const authApi = {
   login(email: string, password: string): Promise<TokenResponse> {
-    return apiRequest<TokenResponse>("/auth/login", {
+    return apiRequest("/auth/login", tokenResponseSchema, {
       method: "POST",
       body: JSON.stringify({ email, password }),
     });
@@ -154,31 +197,31 @@ export const authApi = {
     email: string,
     password: string,
   ): Promise<TokenResponse> {
-    return apiRequest<TokenResponse>("/auth/register", {
+    return apiRequest("/auth/register", tokenResponseSchema, {
       method: "POST",
       body: JSON.stringify({ name, email, password }),
     });
   },
 
   me(): Promise<User> {
-    return apiRequest<User>("/auth/me");
+    return apiRequest("/auth/me", userSchema);
   },
 };
 
 export const walletApi = {
   getMe(): Promise<Wallet> {
-    return apiRequest<Wallet>("/wallets/me");
+    return apiRequest("/wallets/me", walletSchema);
   },
 
   deposit(amountCents: number): Promise<Wallet> {
-    return apiRequest<Wallet>("/wallets/deposit", {
+    return apiRequest("/wallets/deposit", walletSchema, {
       method: "POST",
       body: JSON.stringify({ amount_cents: amountCents }),
     });
   },
 
   listTransactions(): Promise<WalletTransaction[]> {
-    return apiRequest<WalletTransaction[]>("/wallets/transactions");
+    return apiRequest("/wallets/transactions", walletTransactionSchema.array());
   },
 };
 
@@ -195,7 +238,7 @@ export const catalogApi = {
       params.set("limit", String(limit));
     }
     const qs = params.toString() ? `?${params.toString()}` : "";
-    return apiRequest<CatalogItem[]>(`/catalog${qs}`, {}, 3);
+    return apiRequest(`/catalog${qs}`, catalogItemSchema.array(), {}, 3);
   },
 };
 
@@ -209,52 +252,52 @@ export const lotsApi = {
       params.set("q", queryText.trim());
     }
     const qs = params.toString() ? `?${params.toString()}` : "";
-    return apiRequest<Lot[]>(`/lots${qs}`);
+    return apiRequest(`/lots${qs}`, lotSchema.array());
   },
 
   getById(lotId: string): Promise<Lot> {
-    return apiRequest<Lot>(`/lots/${lotId}`);
+    return apiRequest(`/lots/${lotId}`, lotSchema);
   },
 
   create(payload: LotCreatePayload): Promise<Lot> {
-    return apiRequest<Lot>("/lots", {
+    return apiRequest("/lots", lotSchema, {
       method: "POST",
       body: JSON.stringify(payload),
     });
   },
 
   cancel(lotId: string): Promise<Lot> {
-    return apiRequest<Lot>(`/lots/${lotId}/cancel`, {
+    return apiRequest(`/lots/${lotId}/cancel`, lotSchema, {
       method: "POST",
     });
   },
 
   placeBid(lotId: string, amountCents: number): Promise<Bid> {
-    return apiRequest<Bid>(`/lots/${lotId}/bids`, {
+    return apiRequest(`/lots/${lotId}/bids`, bidSchema, {
       method: "POST",
       body: JSON.stringify({ amount_cents: amountCents }),
     });
   },
 
   getAuditChain(lotId: string): Promise<AuditChain> {
-    return apiRequest<AuditChain>(`/lots/${lotId}/audit`);
+    return apiRequest(`/lots/${lotId}/audit`, auditChainSchema);
   },
 
   getMyDisputes(): Promise<MyDisputesResponse> {
-    return apiRequest<MyDisputesResponse>("/lots/my-disputes");
+    return apiRequest("/lots/my-disputes", myDisputesResponseSchema);
   },
 };
 
 export const settlementApi = {
   getPublicReceipt(receiptCode: string): Promise<PublicReceipt> {
-    return apiRequest<PublicReceipt>(`/receipts/${encodeURIComponent(receiptCode)}`);
+    return apiRequest(`/receipts/${encodeURIComponent(receiptCode)}`, publicReceiptSchema);
   },
 
   getMyBidsAndWins(): Promise<BidderBidsAndWins> {
-    return apiRequest<BidderBidsAndWins>("/me/bids-and-wins");
+    return apiRequest("/me/bids-and-wins", bidderBidsAndWinsSchema);
   },
 
   getAuctioneerDashboard(): Promise<AuctioneerDashboard> {
-    return apiRequest<AuctioneerDashboard>("/auctioneer/dashboard");
+    return apiRequest("/auctioneer/dashboard", auctioneerDashboardSchema);
   },
 };

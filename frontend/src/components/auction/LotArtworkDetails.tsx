@@ -8,7 +8,15 @@ interface LotArtworkDetailsProps {
 }
 
 export const LotArtworkDetails: React.FC<LotArtworkDetailsProps> = ({ lot }) => {
-  const attributesEntries = Object.entries(lot.attributes_json || {});
+  // E-13: attributes_json já chega validado como primitivos na borda
+  // (apiSchemas); a guarda aqui é defesa em profundidade para nunca
+  // renderizar "[object Object]".
+  const attributesEntries = Object.entries(lot.attributes_json || {}).filter(
+    (entry): entry is [string, string | number | boolean] =>
+      typeof entry[1] === "string" ||
+      typeof entry[1] === "number" ||
+      typeof entry[1] === "boolean",
+  );
 
   return (
     <section className="lg:col-span-7 space-y-6">
@@ -45,7 +53,7 @@ export const LotArtworkDetails: React.FC<LotArtworkDetailsProps> = ({ lot }) => 
                     {key.replace(/_/g, " ")}
                   </dt>
                   <dd className="mt-1 text-xs font-medium text-paper-text dark:text-charcoal-text">
-                    {String(val ?? "Não informado")}
+                    {String(val)}
                   </dd>
                 </div>
               ))}

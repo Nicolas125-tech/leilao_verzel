@@ -2,43 +2,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "../context/AuthContext.tsx";
 import { useWallet } from "../context/WalletContext.tsx";
 import { lotsApi } from "../services/api.ts";
-import type { Bid, CertificateSummary, Lot } from "../types/api.ts";
+import {
+  lotWsMessageSchema,
+  parseWsPayload,
+} from "../services/apiSchemas.ts";
+import type { Bid, Lot } from "../types/api.ts";
 
 export type WsConnectionStatus =
   | "CONNECTING"
   | "CONNECTED"
   | "DISCONNECTED"
   | "RECONNECTING";
-
-interface WsNewBidMessage {
-  event: "NEW_BID";
-  lot_id: string;
-  lot_number?: number;
-  title?: string;
-  current_bid_cents?: number;
-  bid_count?: number;
-  leader_masked_name?: string | null;
-  lot_end_time?: string;
-  extension_count?: number;
-  current_hash?: string;
-  bid?: Bid;
-}
-
-interface WsLotSettledMessage {
-  event: "LOT_SETTLED";
-  lot_id: string;
-  certificate: CertificateSummary | null;
-}
-
-interface WsLotCancelledMessage {
-  event: "LOT_CANCELLED";
-  lot_id: string;
-}
-
-type WsEventPayload =
-  | WsNewBidMessage
-  | WsLotSettledMessage
-  | WsLotCancelledMessage;
 
 export interface UseLotWebSocketResult {
   lotData: Lot | null;
@@ -186,7 +160,14 @@ export function useLotWebSocket(lotId: string | undefined): UseLotWebSocketResul
       socket.onmessage = (event: MessageEvent) => {
         if (!isMountedRef.current) return;
         try {
-          const payload = JSON.parse(event.data) as WsEventPayload;
+          // E-13: frame fora do contrato é descartado (com aviso claro),
+          // mantendo o último estado válido — nada inválido é renderizado.
+          const payload = parseWsPayload(
+            lotWsMessageSchema,
+            JSON.parse(event.data) as unknown,
+            "pregão do lote",
+          );
+          if (!payload) return;
 
           switch (payload.event) {
             case "NEW_BID": {
@@ -273,6 +254,18 @@ export function useLotWebSocket(lotId: string | undefined): UseLotWebSocketResul
                 };
               });
               void refreshWallet();
+              break;
+            }
+
+            case "LOT_EXTENDED": {
+              setLotData((prev) => {
+                if (!prev) return prev;
+                return {
+                  ...prev,
+                  end_time: payload.new_end_time,
+                  extension_count: payload.extension_count,
+                };
+              });
               break;
             }
           }
