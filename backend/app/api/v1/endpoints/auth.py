@@ -1,12 +1,14 @@
+import secrets
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.database import get_db
-from app.core.privacy import generate_public_code, mask_name
+from app.core.privacy import generate_public_code, generate_public_code_salt, mask_name
 from app.core.rate_limit import get_client_ip, rate_limiter
 from app.core.security import create_access_token, hash_password, verify_password
 from app.models.user import User
@@ -31,6 +33,24 @@ from app.services.refresh_tokens import (
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# Tentativas de cadastro antes de desistir por colisão de public_code (E-6).
+# Com token de 8 hex, a colisão em si já é raríssima (~1 em 8.600 para 1.000
+# cadastros); o retry existe para o resíduo e para corrida entre cadastros.
+MAX_PUBLIC_CODE_ATTEMPTS = 5
+
+
+def _is_public_code_collision(exc: IntegrityError) -> bool:
+    """True quando o IntegrityError é da UNIQUE de public_code.
+
+    A mensagem do Postgres cita o índice (`ix_users_public_code`) e a do
+    SQLite cita a coluna (`users.public_code`); ambas contêm "public_code".
+    Qualquer outro IntegrityError (ex.: e-mail em corrida com outro
+    cadastro) não é colisão de código e não entra no retry — sobe
+    imediatamente, como antes.
+    """
+    message = str(getattr(exc, "orig", exc)).lower()
+    return "public_code" in message
 
 
 async def _issue_token_pair(
@@ -69,28 +89,45 @@ async def register(
         )
 
     user_id = uuid.uuid4()
-    public_code = generate_public_code(user_id, "BIDDER")
-    masked = mask_name(payload.name, public_code)
     hashed_pwd = hash_password(payload.password)
 
-    new_user = User(
-        id=user_id,
-        name=payload.name,
-        email=payload.email,
-        password_hash=hashed_pwd,
-        role="BIDDER",
-        public_code=public_code,
-        masked_name=masked,
-    )
-    new_wallet = Wallet(
-        user_id=user_id,
-        total_balance_cents=0,
-        committed_balance_cents=0,
-    )
+    # E-6: o public_code é único no banco; em colisão (ou corrida entre dois
+    # cadastros), faz rollback e tenta de novo com um salt aleatório, que
+    # gera um código diferente para o mesmo user_id. Esgotadas as
+    # tentativas, o erro original é re-levantado (comportamento anterior).
+    new_user: User | None = None
+    for attempt in range(MAX_PUBLIC_CODE_ATTEMPTS):
+        salt = "" if attempt == 0 else generate_public_code_salt()
+        public_code = generate_public_code(user_id, "BIDDER", salt=salt)
+        masked = mask_name(payload.name, public_code)
 
-    db.add(new_user)
-    db.add(new_wallet)
-    await db.commit()
+        new_user = User(
+            id=user_id,
+            name=payload.name,
+            email=payload.email,
+            password_hash=hashed_pwd,
+            role="BIDDER",
+            public_code=public_code,
+            masked_name=masked,
+        )
+        new_wallet = Wallet(
+            user_id=user_id,
+            total_balance_cents=0,
+            committed_balance_cents=0,
+        )
+
+        db.add(new_user)
+        db.add(new_wallet)
+        try:
+            await db.commit()
+        except IntegrityError as exc:
+            await db.rollback()
+            if _is_public_code_collision(exc) and attempt < MAX_PUBLIC_CODE_ATTEMPTS - 1:
+                continue
+            raise
+        break
+
+    assert new_user is not None
     await db.refresh(new_user)
 
     access_token, refresh_token = await _issue_token_pair(db, new_user)

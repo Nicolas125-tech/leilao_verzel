@@ -110,7 +110,7 @@ Todos os timestamps usam `DateTime(timezone=True)` (`TIMESTAMPTZ`) gerados por `
 ### 3.2. Autenticação, Privacidade e Rate Limiting (`backend/app/core/` e `backend/app/api/deps.py`)
 - **Cadastro e JWT (`auth.py`, `security.py`):** Senhas com `bcrypt`; access tokens JWT (`HS256`, 30 min) com `sub`, `role`, `iat`, `exp`, `jti` e `ver`, mais refresh tokens opacos (7 dias, rotação a cada uso, revogáveis) na tabela `refresh_tokens`. A troca de senha (`POST /api/v1/auth/change-password`) incrementa `users.token_version` e revoga todos os refresh tokens, rejeitando imediatamente os access tokens antigos. `POST /api/v1/auth/register` força cadastro público exclusivamente como `BIDDER` e rejeita `AUCTIONEER` com `HTTP 403`.
 - **Autorização (`deps.py`):** `get_optional_current_user` para leitura pública com contexto opcional; `get_current_user`, `require_bidder` e `require_auctioneer` para rotas protegidas.
-- **Rate Limiting em memória por janela deslizante (`rate_limit.py`):** `10` tentativas inválidas de login em `900s` por par `IP + e-mail` e `30` lances por `60s` por usuário, respondendo `429 Too Many Requests` com `Retry-After`.
+- **Rate Limiting em memória por janela deslizante (`rate_limit.py`):** `10` tentativas inválidas de login em `900s` por par `IP + e-mail` e `30` lances por `60s` por usuário, respondendo `429 Too Many Requests` com `Retry-After`. O IP do cliente é só `request.client.host` por padrão — `X-Forwarded-For` nunca é lido e `CF-Connecting-IP` só vale quando o par direto da conexão está em `TRUSTED_PROXY_IPS` (proxy conhecido, ex.: rede interna do Render); sem essa variável, no Render todos os clientes aparecem como o IP do proxy e o limite de login passa a ser por e-mail.
 - **Mascaramento público (`privacy.py`):** `generate_public_code` e `mask_name` exibem identidades como `LIC-XXXX (N***s B.)` nas listagens e feeds sem expor UUID ou e-mail.
 
 ### 3.3. Motor de Lances, Anti-Sniping e Liquidação (`bidding.py`, `settlement.py`, `lots.py`)
@@ -307,7 +307,7 @@ Cobertura por arquivo (17 arquivos, 81 testes):
 - `test_my_disputes_api.py` (1): classificação e contadores de disputas.
 - `test_notifications_websocket.py` (3): canal `/ws/notifications`, rejeição sem JWT e broadcast de `LOT_EXTENDED`.
 - `test_jwt_refresh.py` (9): access token de 30 min com `jti`/`ver`, métrica da troca de senha (token antigo rejeitado), rotação do refresh, reuso com revogação da família, logout, expiração e compatibilidade com token legado sem `ver`.
-- `test_rate_limiting.py` (5): janela deslizante, reset, headers de IP, limite de login (`429`) e limite de lances (`429`).
+- `test_rate_limiting.py` (9): janela deslizante, reset, IP ignorando cabeçalhos de proxy sem proxy confiável, `CF-Connecting-IP` atrás de proxy confiável (incluindo IP único e entradas malformadas), limite de login (`429`), rotação de `X-Forwarded-For` sem driblar o limite, limite por IP atrás de proxy confiável e limite de lances (`429`).
 - `test_seed.py` (5): estados de ciclo de vida, idempotência, janela de 7 dias e fallback de imagens.
 - `test_settlement_and_ws.py` (6): liquidação financeira + recibo, consulta pública, listagens de licitante e leiloeiro, broadcasts WebSocket e `settle_expired_lots`.
 
