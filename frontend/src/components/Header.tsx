@@ -66,6 +66,9 @@ export const Header: React.FC = () => {
       {/* Faixa 1: Utilitários, Perfis de Demonstração e Conta */}
       <div className="border-b border-paper-border dark:border-charcoal-border bg-paper-muted/60 dark:bg-charcoal-muted/60">
         <div className="mx-auto flex max-w-[1280px] flex-col md:flex-row items-stretch md:items-center justify-between gap-2 md:gap-3 px-3 py-1.5 sm:px-6">
+          {/* E-14: alternador de perfis demo só existe em dev com
+              VITE_SEED_DEMO_PASSWORD definido (SEED_ACCOUNTS vazio fora disso). */}
+          {SEED_ACCOUNTS.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-paper-subtext dark:text-charcoal-subtext min-w-0">
             <span className="font-serif italic shrink-0 hidden sm:inline">Alternar licitante:</span>
             <span className="font-serif italic shrink-0 sm:hidden">Licitante:</span>
@@ -93,8 +96,9 @@ export const Header: React.FC = () => {
               </span>
             )}
           </div>
+          )}
 
-          <div className="flex items-center justify-between md:justify-end gap-2.5 text-xs shrink-0 w-full md:w-auto pt-1 md:pt-0 border-t md:border-t-0 border-paper-border/40 dark:border-charcoal-border/40">
+          <div className="flex items-center justify-between md:justify-end md:ml-auto gap-2.5 text-xs shrink-0 w-full md:w-auto pt-1 md:pt-0 border-t md:border-t-0 border-paper-border/40 dark:border-charcoal-border/40">
             <button
               type="button"
               onClick={toggleTheme}

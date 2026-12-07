@@ -18,35 +18,47 @@ export interface SeedAccountPreset {
   defaultDepositCents: number;
 }
 
-export const SEED_ACCOUNTS: SeedAccountPreset[] = [
-  {
-    label: "Helena Curadora",
-    roleLabel: "LEILOEIRA",
-    maskedName: "(H***a C.)",
-    email: "curador@verzel.com.br",
-    password: "Verzel2026!",
-    role: "AUCTIONEER",
-    defaultDepositCents: 0,
-  },
-  {
-    label: "Nicolas Brito",
-    roleLabel: "LICITANTE 1",
-    maskedName: "(N***s B.)",
-    email: "nicolas@verzel.com.br",
-    password: "Verzel2026!",
-    role: "BIDDER",
-    defaultDepositCents: 1500000,
-  },
-  {
-    label: "Marina Silva",
-    roleLabel: "LICITANTE 2",
-    maskedName: "(M***a S.)",
-    email: "marina@verzel.com.br",
-    password: "Verzel2026!",
-    role: "BIDDER",
-    defaultDepositCents: 1200000,
-  },
-];
+// E-14: a senha das contas demo nunca fica no código/bundle. Ela só existe
+// em dev, vinda de VITE_SEED_DEMO_PASSWORD (frontend/.env.local); sem a
+// variável — e sempre no build de produção, onde import.meta.env.DEV é
+// false — não há contas demo nem botões de login rápido na UI. Nunca defina
+// VITE_SEED_DEMO_PASSWORD em produção: variáveis VITE_* são embutidas no
+// bundle pelo Vite.
+const seedDemoPassword = import.meta.env.DEV
+  ? import.meta.env.VITE_SEED_DEMO_PASSWORD?.trim()
+  : undefined;
+
+export const SEED_ACCOUNTS: SeedAccountPreset[] = seedDemoPassword
+  ? [
+      {
+        label: "Helena Curadora",
+        roleLabel: "LEILOEIRA",
+        maskedName: "(H***a C.)",
+        email: "curador@verzel.com.br",
+        password: seedDemoPassword,
+        role: "AUCTIONEER",
+        defaultDepositCents: 0,
+      },
+      {
+        label: "Nicolas Brito",
+        roleLabel: "LICITANTE 1",
+        maskedName: "(N***s B.)",
+        email: "nicolas@verzel.com.br",
+        password: seedDemoPassword,
+        role: "BIDDER",
+        defaultDepositCents: 1500000,
+      },
+      {
+        label: "Marina Silva",
+        roleLabel: "LICITANTE 2",
+        maskedName: "(M***a S.)",
+        email: "marina@verzel.com.br",
+        password: seedDemoPassword,
+        role: "BIDDER",
+        defaultDepositCents: 1200000,
+      },
+    ]
+  : [];
 
 interface AuthContextValue {
   user: User | null;

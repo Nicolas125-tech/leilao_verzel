@@ -51,6 +51,8 @@ export const LoginPage: React.FC = () => {
   return (
     <main className="mx-auto max-w-[960px] px-4 py-10 sm:px-6">
       <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
+        {/* E-14: painel demo só em dev com VITE_SEED_DEMO_PASSWORD. */}
+        {SEED_ACCOUNTS.length > 0 && (
         <section className="md:col-span-5 rounded-sm border border-paper-border dark:border-charcoal-border bg-paper-surface dark:bg-charcoal-surface p-6 shadow-card">
           <div className="flex items-center gap-3">
             <VerzelEmblem className="h-10 w-10 sm:h-12 sm:w-12" />
@@ -89,8 +91,10 @@ export const LoginPage: React.FC = () => {
             ))}
           </div>
         </section>
+        )}
 
-        <section className="md:col-span-7 rounded-sm border border-paper-border dark:border-charcoal-border bg-paper-surface dark:bg-charcoal-surface p-6 shadow-card">
+        <section
+          className={`${SEED_ACCOUNTS.length > 0 ? "md:col-span-7" : "md:col-span-12"} rounded-sm border border-paper-border dark:border-charcoal-border bg-paper-surface dark:bg-charcoal-surface p-6 shadow-card`}>
           <div className="flex border-b border-paper-border dark:border-charcoal-border pb-4 gap-2">
             <button
               type="button"
