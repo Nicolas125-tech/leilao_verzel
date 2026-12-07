@@ -14,6 +14,11 @@ import {
   validateBidAmount,
 } from "../utils/bidValidation.ts";
 import { formatBrlCents } from "../utils/formatters.ts";
+import {
+  makeOptimisticBid,
+  withOptimisticBid,
+  type OptimisticBid,
+} from "../utils/optimisticBid.ts";
 
 export const LiveAuctionPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -33,6 +38,8 @@ export const LiveAuctionPage: React.FC = () => {
 
   const [customBidInput, setCustomBidInput] = useState<string>("");
   const [isSubmittingBid, setIsSubmittingBid] = useState<boolean>(false);
+  // F-5: lance otimista exibido no feed enquanto o POST não confirma.
+  const [pendingBid, setPendingBid] = useState<OptimisticBid | null>(null);
   const [bidFeedback, setBidFeedback] = useState<{
     type: "success" | "error";
     message: string;
@@ -150,17 +157,35 @@ export const LiveAuctionPage: React.FC = () => {
       return;
     }
 
+    // F-5: insere o lance no feed imediatamente, marcado "confirmando…",
+    // antes de qualquer await — a confirmação visual não espera o POST.
+    setPendingBid(
+      makeOptimisticBid({
+        lotId: id,
+        amountCents,
+        bidderMaskedName: user?.masked_name ?? "Você",
+        nextSequenceNumber:
+          (bidsHistory[0]?.sequence_number ?? lotData.bid_count) + 1,
+      }),
+    );
     setIsSubmittingBid(true);
     try {
       const created = await lotsApi.placeBid(id, amountCents);
-      await Promise.all([reloadLot(), refreshWallet()]);
+      // Feedback de sucesso na hora; os refetches necessários (lote e
+      // carteira) rodam em segundo plano e o pendente sai quando o lote
+      // recarregado (ou o evento WS) trouxer o lance real.
       setBidFeedback({
         type: "success",
         message: created.extension_triggered
           ? `Lance #${created.sequence_number} (${formatBrlCents(created.amount_cents)}) confirmado. Tempo prorrogado em +2 minutos.`
           : `Lance #${created.sequence_number} (${formatBrlCents(created.amount_cents)}) confirmado.`,
       });
+      void Promise.allSettled([reloadLot(), refreshWallet()]).finally(() =>
+        setPendingBid(null),
+      );
     } catch (err) {
+      // Reversão: o lance otimista some do feed.
+      setPendingBid(null);
       setBidFeedback({
         type: "error",
         message:
@@ -260,7 +285,7 @@ export const LiveAuctionPage: React.FC = () => {
             isOutbid={isOutbid}
           />
 
-          <BidHistoryFeed bids={bidsHistory} />
+          <BidHistoryFeed bids={withOptimisticBid(bidsHistory, pendingBid)} />
         </section>
       </div>
     </main>

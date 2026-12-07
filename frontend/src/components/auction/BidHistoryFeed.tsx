@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { Bid } from "../../types/api.ts";
+import type { OptimisticBid } from "../../utils/optimisticBid.ts";
 import { formatBrlCents } from "../../utils/formatters.ts";
 
 interface BidHistoryFeedProps {
-  bids: Bid[];
+  // F-5: pode incluir o lance otimista pendente (is_pending) no topo.
+  bids: Array<Bid | OptimisticBid>;
 }
 
 // Tempo que o lance mais recente fica destacado após chegar.
@@ -14,6 +16,10 @@ export const BidHistoryFeed: React.FC<BidHistoryFeedProps> = ({ bids }) => {
   // `bids` vem ordenado do mais recente para o mais antigo (ver
   // useLotWebSocket): o primeiro item é sempre o lance mais novo.
   const newestId = bids[0]?.id;
+  // O pendente otimista ainda não é um lance confirmado: não entra na contagem.
+  const confirmedCount = bids.filter(
+    (bid) => !("is_pending" in bid && bid.is_pending),
+  ).length;
   const [highlightedId, setHighlightedId] = useState<string | undefined>(
     newestId,
   );
@@ -41,7 +47,7 @@ export const BidHistoryFeed: React.FC<BidHistoryFeedProps> = ({ bids }) => {
           Histórico de lances
         </h2>
         <span className="font-mono text-xs tabular-nums text-paper-subtext dark:text-charcoal-subtext">
-          {bids.length} {bids.length === 1 ? "lance" : "lances"}
+          {confirmedCount} {confirmedCount === 1 ? "lance" : "lances"}
         </span>
       </div>
 
@@ -62,7 +68,7 @@ export const BidHistoryFeed: React.FC<BidHistoryFeedProps> = ({ bids }) => {
               key={bid.id}
               className={`px-5 py-3.5 transition-colors ${
                 bid.id === highlightedId ? "bg-gold/15" : ""
-              }`}
+              } ${"is_pending" in bid && bid.is_pending ? "opacity-70" : ""}`}
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -72,6 +78,11 @@ export const BidHistoryFeed: React.FC<BidHistoryFeedProps> = ({ bids }) => {
                   <span className="font-mono text-xs font-semibold text-paper-text dark:text-charcoal-text">
                     {bid.bidder_masked_name}
                   </span>
+                  {"is_pending" in bid && bid.is_pending && (
+                    <span className="border border-status-warning/60 bg-status-warning/10 px-1.5 py-0.5 font-mono text-[10px] text-status-warning">
+                      confirmando…
+                    </span>
+                  )}
                   {bid.extension_triggered && (
                     <span className="border border-gold/60 bg-gold/10 px-1.5 py-0.5 font-mono text-[10px] text-gold">
                       +2 min
@@ -88,9 +99,13 @@ export const BidHistoryFeed: React.FC<BidHistoryFeedProps> = ({ bids }) => {
                 <span className="tabular-nums">
                   {new Date(bid.created_at).toLocaleTimeString("pt-BR")}
                 </span>
-                <span title={bid.current_hash}>
-                  Hash: {bid.current_hash.slice(0, 16)}...
-                </span>
+                {"is_pending" in bid && bid.is_pending ? (
+                  <span>Aguardando confirmação do servidor</span>
+                ) : (
+                  <span title={bid.current_hash}>
+                    Hash: {bid.current_hash.slice(0, 16)}...
+                  </span>
+                )}
               </div>
             </li>
           ))}
